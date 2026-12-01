@@ -9,6 +9,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display:none !important; } /* .chips 등 display 지정한 요소도 hidden 이면 숨김 */
 body { margin:0; padding:24px 16px; background:var(--bg); color:var(--fg);
        font-family: "Pretendard", "Malgun Gothic", system-ui, sans-serif; font-size:14px; }
 header h1 { margin:0; font-size:1.6rem; }
