@@ -225,6 +225,19 @@ def sector(code: str, name: str) -> str | None:
     return None
 
 
+def industry(c: dict) -> str:
+    """DART 업종(KSIC) '대분류 › 중분류 › 세분류' — 화면 상세에 표시 (예: 제조업 › 자동차 및 트레일러 제조업 › 자동차 신품 부품 제조업)"""
+    strip = lambda s: re.sub(r"^[A-Z0-9]+\.", "", s or "").strip()
+    sec = strip(c.get("ind_sec"))
+    sec = sec.replace(" ", "") if re.fullmatch(r"(\S )+\S", sec) else sec  # '제 조 업' → '제조업'
+    parts = [sec, strip(c.get("ind_div")), (c.get("induty_name") or "").strip()]
+    out = []
+    for p in parts:
+        if p and p not in out:
+            out.append(p)
+    return " › ".join(out)
+
+
 def first_filed() -> dict[tuple[str, str], str]:
     """지난 수집 파일에 있던 (기업코드, 분기) → 최초 접수번호 (정정 공시 구분용)"""
     out: dict[tuple[str, str], str] = {}
@@ -282,6 +295,8 @@ def main() -> None:
             companies[cc] = {"fs": fsd, "d": d}
             if s := sector(C.get(cc, {}).get("induty_code", ""), uni["companies"][cc].get("name", "")):
                 companies[cc]["sec"] = s
+            if ind := industry(C.get(cc, {})):
+                companies[cc]["ind"] = ind
 
     dart.save_json("earnings.json", {
         "updated": date.today().isoformat(),

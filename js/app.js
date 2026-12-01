@@ -191,7 +191,7 @@ function detail(r) {
       (f.items.length ? ` = ${f.items.map(([n, a]) => `${n} ${fmt(a)}`).join(" + ")}` : "") +
       ` · 차입금의존도 ${f.dep == null ? "–" : f.dep.toFixed(1) + "%"}</div>`
     : "";
-  return `<tr class="detail"><td colspan="${COLS.length}">
+  return `<tr class="detail"><td colspan="${COLS.length}">${indLine(c)}
     <div class="muted" style="margin-bottom:6px">${c.fs === "CFS" ? "연결" : "별도"} · 미상환 잔액(${r.balAsof || "–"}, 억원, 회사채는 공모): ${bal}</div>${brw}
     <table><thead><tr><th class="l"></th>${ps.map(p => c.d[p].rs ? `<th title="이후 보고서에서 회사가 재작성한 숫자">${p}*</th>` : `<th>${p}</th>`).join("")}</tr></thead><tbody>
       ${line(state.mode === "c" ? "매출(누적)" : "매출", v => fmt(pick(v, "rev")))}
@@ -208,14 +208,18 @@ function detail(r) {
     </tbody></table></td></tr>`;
 }
 
+// 상세 맨 위: 업종(DART 업종코드 기준 KSIC 대›중›세분류), 금융사는 이 화면의 업권 분류도
+const indLine = c => c.ind || c.sec
+  ? `<div style="margin-bottom:6px">${c.sec ? `<span class="badge">${SEC[c.sec]}</span> ` : ""}<span class="muted">업종: ${c.ind || "–"}</span></div>` : "";
+
 function finDetail(r) {
   const c = E.companies[r.cc];
   const ps = E.periods.filter(p => c.d[p]);
   const line = (lab, f) => `<tr><th class="l">${lab}</th>${ps.map(p => `<td>${f(c.d[p], p)}</td>`).join("")}</tr>`;
   const bal = Object.entries(INST).map(([k, n]) => `${n} ${fmt(r.bal[k])}`).join(" · ");
   const pc = x => x == null || !isFinite(x) ? "–" : x.toFixed(1) + "%";
-  return `<tr class="detail"><td colspan="${FCOLS.length}">
-    <div class="muted" style="margin-bottom:6px">${SEC[r.sec]} · ${c.fs === "CFS" ? "연결" : "별도"} · 미상환 잔액(${r.balAsof || "–"}, 억원, 회사채는 공모): ${bal}</div>
+  return `<tr class="detail"><td colspan="${FCOLS.length}">${indLine(c)}
+    <div class="muted" style="margin-bottom:6px">${c.fs === "CFS" ? "연결" : "별도"} · 미상환 잔액(${r.balAsof || "–"}, 억원, 회사채는 공모): ${bal}</div>
     <table><thead><tr><th class="l"></th>${ps.map(p => c.d[p].rs ? `<th title="이후 보고서에서 회사가 재작성한 숫자">${p}*</th>` : `<th>${p}</th>`).join("")}</tr></thead><tbody>
       ${line(state.mode === "c" ? "영업이익(누적)" : "영업이익", v => fmt(pick(v, "op")))}
       ${line(state.mode === "c" ? "순이익(누적)" : "순이익", v => fmt(pick(v, "ni")))}
