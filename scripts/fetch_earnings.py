@@ -197,7 +197,28 @@ def group_corps(gm: dict | None = None) -> list[str]:
     return sorted({x[0] for g in gm.values() for x in g["m"]})
 
 
+def first_filed() -> dict[tuple[str, str], str]:
+    """지난 수집 파일에 있던 (기업코드, 분기) → 최초 접수번호 (정정 공시 구분용)"""
+    out: dict[tuple[str, str], str] = {}
+    for name, get in (("earnings.json", lambda c: c.get("d", {})), ("earnings_sep.json", lambda c: c)):
+        for cc, c in dart.load_json(name, {"companies": {}}).get("companies", {}).items():
+            for p, v in get(c).items():
+                r = v.get("r0") or v.get("rno")
+                if r and (k := (cc, p)) and (k not in out or r < out[k]):
+                    out[k] = r
+    return out
+
+
+def mark_amended(cc: str, d: dict, first: dict) -> None:
+    """최초 보고서보다 나중 접수번호면 정정 공시 → r0 = 최초 접수번호 (화면: 공시일은 최초, '정정' 표시)"""
+    for p, v in d.items():
+        r0 = first.get((cc, p))
+        if v.get("rno") and r0 and r0 < v["rno"]:
+            v["r0"] = r0
+
+
 def main() -> None:
+    first = first_filed()
     uni = dart.load_json("universe.json", None)
     if not uni:
         raise SystemExit("data/universe.json 이 없어요. build_universe.py 를 먼저 실행하세요.")
@@ -228,6 +249,7 @@ def main() -> None:
         fsd = "CFS" if has_cfs else "OFS"
         d = build(raw, cc, fsd)
         if d:
+            mark_amended(cc, d, first)
             companies[cc] = {"fs": fsd, "d": d}
 
     dart.save_json("earnings.json", {
@@ -241,6 +263,8 @@ def main() -> None:
     # 그룹 합산용 별도 실적
     gm = group_map()
     sep = {cc: d for cc in group_corps(gm) if (d := build(raw, cc, "OFS"))}
+    for cc, d in sep.items():
+        mark_amended(cc, d, first)
     if sep:
         dart.save_json("earnings_sep.json", {
             "updated": date.today().isoformat(),

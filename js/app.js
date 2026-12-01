@@ -20,6 +20,10 @@ const fmt = v => v == null || !isFinite(v) ? "–" : Math.round(v / EOK).toLocal
 const pct = v => v == null || !isFinite(v) ? "–" : (v > 0 ? "+" : "") + v.toFixed(1) + "%";
 const cls = v => v == null || !isFinite(v) ? "" : v > 0 ? "up" : v < 0 ? "down" : "";
 const fmtDt = s => s ? `${s.slice(0, 4)}.${s.slice(4, 6)}.${s.slice(6, 8)}` : "–";
+// 정정 공시: 공시일은 최초 보고서 날짜, 옆에 '정정 MM.DD' (링크는 최신 정정본)
+const firstDt = v => v.r0 ? v.r0.slice(0, 8) : v.dt;
+const amendTag = (amd, dt) => amd
+  ? `<span class="amend" title="정정 공시 ${fmtDt(amd)} (최초 ${fmtDt(dt)}) — 보고서 링크는 정정본">정정 ${amd.slice(4, 6)}.${amd.slice(6, 8)}</span>` : "";
 
 function growth(cur, prev) {
   if (cur == null || prev == null || prev === 0) return null;
@@ -78,10 +82,11 @@ function build() {
       debt: v.eq > 0 ? v.liab / v.eq * 100 : null,
       // 차입금의존도 = 차입금 ÷ 자산총계 (상세 재무제표가 이 분기 것일 때만)
       dep: F[cc] && F[cc].p === p && !F[cc].na ? F[cc].dep : null,
-      dt: v.dt, rno: v.rno || "",
+      // 공시일 = 최초 보고서 접수일 (정정 공시는 r0 = 최초 접수번호, 링크는 정정본)
+      dt: firstDt(v), amd: v.r0 ? v.dt : "", rno: v.rno || "",
       // 같은 날 공시는 접수번호(일련번호) 순서로 최신이 위로
-      dtKey: v.rno || v.dt,
-      isNew: !!NEW_FROM && v.dt >= NEW_FROM,
+      dtKey: v.r0 || v.rno || v.dt,
+      isNew: !!NEW_FROM && firstDt(v) >= NEW_FROM, // 정정 공시는 새 실적이 아니므로 N 없음
     });
   }
 }
@@ -120,7 +125,7 @@ function render() {
       if (c.key === "link") return `<td class="l">${r.rno ? `<a class="dartlink" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${r.rno}" target="_blank" rel="noopener">보고서</a>` : "–"}</td>`;
       if (c.key === "cls") return `<td class="l">${CLS[r.cls] || r.cls}</td>`;
       if (c.key === "inst") return `<td class="l">${r.issuer.map(i => `<span class="badge">${INST[i]}</span>`).join("")}</td>`;
-      if (c.key === "dt") return `<td>${fmtDt(r.dt)}</td>`;
+      if (c.key === "dt") return `<td>${amendTag(r.amd, r.dt)}${fmtDt(r.dt)}</td>`;
       if (c.g) {
         const t = c.t && r[c.t];
         if (t) return `<td class="${t === "흑전" ? "up" : "down"}">${t}</td>`;
@@ -395,14 +400,14 @@ function gdetail(r) {
     const o = { cc, fin, ok, name: gname(cc), cls: (U && U.companies[cc] && U.companies[cc].cls) || "E" };
     if (ok) {
       for (const k of FLOWS) { o[k] = gpick(v, k); o[k + "Y"] = growth(o[k], gpick(y, k)); o[k + "T"] = k === "rev" ? null : turn(o[k], gpick(y, k)); }
-      o.debt = v.eq > 0 ? v.liab / v.eq * 100 : null; o.dt = v.dt; o.rno = v.rno;
+      o.debt = v.eq > 0 ? v.liab / v.eq * 100 : null; o.dt = firstDt(v); o.amd = v.r0 ? v.dt : ""; o.rno = v.rno;
     }
     return o;
   }).sort((a, b) => (b.ok - a.ok) || ((b.rev ?? -Infinity) - (a.rev ?? -Infinity)));
   const memRows = mem.map(m => `<tr${m.ok ? "" : ' class="muted"'}><td class="l">${m.name}${m.fin ? ' <span class="badge">금융</span>' : ""}</td>` +
     `<td class="l">${CLS[m.cls] || m.cls}</td>` +
     (m.ok ? FLOWS.map(k => `<td>${fmt(m[k])}</td>${gy(m[k + "Y"], m[k + "T"])}`).join("") +
-      `<td>${rpct(m.debt)}</td><td><a class="dartlink" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${m.rno}" target="_blank" rel="noopener">${fmtDt(m.dt)}</a></td>`
+      `<td>${rpct(m.debt)}</td><td><a class="dartlink" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${m.rno}" target="_blank" rel="noopener">${fmtDt(m.dt)}</a>${amendTag(m.amd, m.dt)}</td>`
       : `<td colspan="8" class="l">${p} 실적 없음 (아직 미공시 또는 DART 재무 데이터 없음)</td>`) + "</tr>").join("");
   const off = G.n - G.m.length;
   return `<tr class="detail"><td colspan="${GCOLS.length}">
