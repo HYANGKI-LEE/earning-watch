@@ -70,6 +70,7 @@ const FCOLS = [
   { key: "opY", label: "YoY", g: true, t: "opT" },
   { key: "ni", label: "순이익" },
   { key: "niY", label: "YoY", g: true, t: "niT" },
+  { key: "roa", label: "ROA(연환산)", r: true, d: 2 },
   { key: "roe", label: "ROE(연환산)", r: true },
   { key: "asset", label: "자산총계" },
   { key: "eq", label: "자본총계" },
@@ -79,11 +80,12 @@ const FCOLS = [
 const cols = () => state.view === "fin" ? FCOLS : COLS;
 function prevQ(p) { const y = +p.slice(0, 4), q = +p.slice(5); return q === 1 ? `${y - 1}Q4` : `${y}Q${q - 1}`; }
 // ROE 연환산: 분기 = 분기 순이익×4 ÷ 평균자본(전분기말·당분기말), 누적 = 누적 순이익×4/분기수 ÷ 평균자본(전년말·당분기말)
-function roe(d, p) {
-  const v = d[p]; if (!v || v.eq == null) return null;
+// ROA 도 같은 방식으로 평균자산 (k = "asset")
+function roe(d, p, k = "eq") {
+  const v = d[p]; if (!v || v[k] == null) return null;
   const q = +p.slice(5), b = state.mode === "c" ? d[`${+p.slice(0, 4) - 1}Q4`] : d[prevQ(p)];
   const ni = pick(v, "ni"); if (ni == null) return null;
-  const avg = b && b.eq > 0 && v.eq > 0 ? (b.eq + v.eq) / 2 : v.eq;
+  const avg = b && b[k] > 0 && v[k] > 0 ? (b[k] + v[k]) / 2 : v[k];
   return avg > 0 ? ni * (state.mode === "c" ? 4 / q : 4) / avg * 100 : null;
 }
 
@@ -98,7 +100,7 @@ function build() {
     ROWS.push({
       cc, name: u.name || cc, cls: u.cls || "E", listed: !!u.listed, issuer: u.issuer || [],
       bal: u.bal || {}, balAsof: u.bal_asof, fs: c.fs, sec: c.sec || "",
-      asset: v.asset ?? null, eq: v.eq ?? null, roe: roe(c.d, p),
+      asset: v.asset ?? null, eq: v.eq ?? null, roe: roe(c.d, p), roa: roe(c.d, p, "asset"),
       eqQ: (() => { const b = c.d[prevQ(p)]; return b && b.eq > 0 && v.eq != null ? (v.eq / b.eq - 1) * 100 : null; })(),
       ...(() => {
         const rev = pick(v, "rev"), op = pick(v, "op"), ni = pick(v, "ni");
@@ -156,7 +158,7 @@ function render() {
   for (const r of rows.slice(0, 1000)) {
     html.push(`<tr class="row" data-cc="${r.cc}">` + COLS.map(c => {
       if (c.key === "sec") return `<td class="l">${SEC[r.sec] || ""}</td>`;
-      if (c.r) return `<td class="${r[c.key] < 0 ? "down" : ""}">${r[c.key] == null || !isFinite(r[c.key]) ? "–" : r[c.key].toFixed(1) + "%"}</td>`;
+      if (c.r) return `<td class="${r[c.key] < 0 ? "down" : ""}">${r[c.key] == null || !isFinite(r[c.key]) ? "–" : r[c.key].toFixed(c.d || 1) + "%"}</td>`;
       if (c.key === "name") return `<td class="l">${r.name}${r.isNew ? '<span class="new" title="최근 공시 (수집일·직전 영업일 접수)">N</span>' : ""}</td>`;
       if (c.key === "link") return `<td class="l">${r.rno ? `<a class="dartlink" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${r.rno}" target="_blank" rel="noopener">보고서</a>` : "–"}</td>`;
       if (c.key === "cls") return `<td class="l">${CLS[r.cls] || r.cls}</td>`;
@@ -223,6 +225,7 @@ function finDetail(r) {
     <table><thead><tr><th class="l"></th>${ps.map(p => c.d[p].rs ? `<th title="이후 보고서에서 회사가 재작성한 숫자">${p}*</th>` : `<th>${p}</th>`).join("")}</tr></thead><tbody>
       ${line(state.mode === "c" ? "영업이익(누적)" : "영업이익", v => fmt(pick(v, "op")))}
       ${line(state.mode === "c" ? "순이익(누적)" : "순이익", v => fmt(pick(v, "ni")))}
+      ${line("ROA(연환산)", (v, p) => { const x = roe(c.d, p, "asset"); return x == null || !isFinite(x) ? "–" : x.toFixed(2) + "%"; })}
       ${line("ROE(연환산)", (v, p) => pc(roe(c.d, p)))}
       ${line("자산총계", v => fmt(v.asset))}
       ${line("부채총계", v => fmt(v.liab))}
