@@ -197,6 +197,34 @@ def group_corps(gm: dict | None = None) -> list[str]:
     return sorted({x[0] for g in gm.values() for x in g["m"]})
 
 
+SPAC = re.compile(r"스팩|기업인수목적")
+FIN_HOLD = re.compile(r"금융지주|^신한지주$|^KB금융$")
+VC = re.compile(r"기술투자|벤처투자|창업투자|IB투자|인베스트먼트$|캐피탈$|벤처스$|파트너스$|^컴퍼니케이$")
+NONFIN_64999 = {"HS효성", "한패스"}  # 업종코드는 금융이지만 일반 지주·송금 서비스
+
+
+def sector(code: str, name: str) -> str | None:
+    """금융사 업권 (화면 '분기 실적(금융사)' 탭). None = 일반 기업.
+    bank 은행·금융지주 / life 생명보험 / nonlife 손해보험·재보험 / card 카드·캐피탈 / sec 증권 / etc 기타 금융"""
+    if not code or SPAC.search(name):
+        return None
+    if code.startswith(("6412", "6413")):
+        return "bank"
+    if code in ("64992", "649"):  # 지주회사·기타 금융업: 금융지주·VC만 금융, 일반 지주는 그대로
+        return "bank" if FIN_HOLD.search(name) else "etc" if VC.search(name) else None
+    if code.startswith("6511"):
+        return "life"
+    if code.startswith(("6512", "652")):
+        return "nonlife"
+    if code.startswith("6491"):
+        return "etc" if VC.search(name) and "캐피탈" not in name else "card"
+    if code.startswith("66") and "증권" in name and "증권금융" not in name:
+        return "sec"
+    if code.startswith(("642", "64209", "6499", "64991", "64999", "66192", "66202")):
+        return None if name in NONFIN_64999 else "etc"
+    return None
+
+
 def first_filed() -> dict[tuple[str, str], str]:
     """지난 수집 파일에 있던 (기업코드, 분기) → 최초 접수번호 (정정 공시 구분용)"""
     out: dict[tuple[str, str], str] = {}
@@ -243,6 +271,7 @@ def main() -> None:
         sys.exit(1)
 
     companies: dict[str, dict] = {}
+    C = dart.load_json("company.json", {"companies": {}})["companies"]
     for cc in codes:
         # 연결(CFS) 우선, 없으면 별도(OFS) — 기업 단위로 하나로 통일
         has_cfs = any("CFS" in raw[p].get(cc, {}) for p in raw)
@@ -251,6 +280,8 @@ def main() -> None:
         if d:
             mark_amended(cc, d, first)
             companies[cc] = {"fs": fsd, "d": d}
+            if s := sector(C.get(cc, {}).get("induty_code", ""), uni["companies"][cc].get("name", "")):
+                companies[cc]["sec"] = s
 
     dart.save_json("earnings.json", {
         "updated": date.today().isoformat(),

@@ -1,6 +1,7 @@
 // data/ 의 JSON만 읽는다 (API 직접 호출 금지)
 const $ = s => document.querySelector(s);
-const state = { period: null, mode: "q", group: "issuer", inst: new Set(), q: "", sort: { key: "dt", dir: -1 }, open: null };
+// view: earn = 일반 기업 / fin = 금융사 (같은 화면을 열 구성만 바꿔 씀)
+const state = { view: "earn", sec: "all", period: null, mode: "q", group: "issuer", inst: new Set(), q: "", sort: { key: "dt", dir: -1 }, open: null };
 let U = null, E = null, F = {}, ROWS = []; // F: 상세 재무제표 요약(fs_index.json, 없어도 동작)
 let NEW_FROM = ""; // 이 날짜(YYYYMMDD) 이후 접수 공시에 N 표시 = 수집일 + 직전 영업일
 
@@ -57,6 +58,34 @@ const COLS = [
   { key: "dep", label: "차입금의존도" },
   { key: "dt", label: "공시일" },
 ];
+// 금융사: 매출·부채비율·차입금의존도 대신 ROE·자본
+const SEC = { bank: "은행·금융지주", life: "생명보험", nonlife: "손해보험·재보험", card: "카드·캐피탈", sec: "증권", etc: "기타 금융" };
+const FCOLS = [
+  { key: "name", label: "회사명", l: true },
+  { key: "link", label: "공시 링크", l: true, nosort: true },
+  { key: "sec", label: "업권", l: true },
+  { key: "cls", label: "상장유형", l: true },
+  { key: "inst", label: "발행", l: true, nosort: true },
+  { key: "op", label: "영업이익" },
+  { key: "opY", label: "YoY", g: true, t: "opT" },
+  { key: "ni", label: "순이익" },
+  { key: "niY", label: "YoY", g: true, t: "niT" },
+  { key: "roe", label: "ROE(연환산)", r: true },
+  { key: "asset", label: "자산총계" },
+  { key: "eq", label: "자본총계" },
+  { key: "eqQ", label: "자본 QoQ", g: true },
+  { key: "dt", label: "공시일" },
+];
+const cols = () => state.view === "fin" ? FCOLS : COLS;
+function prevQ(p) { const y = +p.slice(0, 4), q = +p.slice(5); return q === 1 ? `${y - 1}Q4` : `${y}Q${q - 1}`; }
+// ROE 연환산: 분기 = 분기 순이익×4 ÷ 평균자본(전분기말·당분기말), 누적 = 누적 순이익×4/분기수 ÷ 평균자본(전년말·당분기말)
+function roe(d, p) {
+  const v = d[p]; if (!v || v.eq == null) return null;
+  const q = +p.slice(5), b = state.mode === "c" ? d[`${+p.slice(0, 4) - 1}Q4`] : d[prevQ(p)];
+  const ni = pick(v, "ni"); if (ni == null) return null;
+  const avg = b && b.eq > 0 && v.eq > 0 ? (b.eq + v.eq) / 2 : v.eq;
+  return avg > 0 ? ni * (state.mode === "c" ? 4 / q : 4) / avg * 100 : null;
+}
 
 function build() {
   const p = state.period, py = prevYear(p);
@@ -68,7 +97,9 @@ function build() {
     const y = c.d[py] || {};
     ROWS.push({
       cc, name: u.name || cc, cls: u.cls || "E", listed: !!u.listed, issuer: u.issuer || [],
-      bal: u.bal || {}, balAsof: u.bal_asof, fs: c.fs,
+      bal: u.bal || {}, balAsof: u.bal_asof, fs: c.fs, sec: c.sec || "",
+      asset: v.asset ?? null, eq: v.eq ?? null, roe: roe(c.d, p),
+      eqQ: (() => { const b = c.d[prevQ(p)]; return b && b.eq > 0 && v.eq != null ? (v.eq / b.eq - 1) * 100 : null; })(),
       ...(() => {
         const rev = pick(v, "rev"), op = pick(v, "op"), ni = pick(v, "ni");
         const pr = pick(y, "rev"), po = pick(y, "op"), pn = pick(y, "ni");
@@ -94,6 +125,8 @@ function build() {
 function filtered() {
   const q = state.q.trim().toLowerCase();
   return ROWS.filter(r => {
+    if ((state.view === "fin") !== !!r.sec) return false; // 금융사는 금융사 탭에만
+    if (state.view === "fin" && state.sec !== "all" && r.sec !== state.sec) return false;
     if (state.group === "issuer" && !r.issuer.length) return false;
     if (state.group === "listed" && !r.listed) return false;
     if (state.group === "unlisted-issuer" && (r.listed || !r.issuer.length)) return false;
@@ -114,6 +147,7 @@ function render() {
     return (typeof x === "string" ? x.localeCompare(y, "ko") : x - y) * dir;
   });
 
+  const COLS = cols();
   $("#tbl thead").innerHTML = "<tr>" + COLS.map(c =>
     `<th class="${c.l ? "l" : ""}" data-k="${c.nosort ? "" : c.key}">${c.label}${key === c.key ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`
   ).join("") + "</tr>";
@@ -121,6 +155,8 @@ function render() {
   const html = [];
   for (const r of rows.slice(0, 1000)) {
     html.push(`<tr class="row" data-cc="${r.cc}">` + COLS.map(c => {
+      if (c.key === "sec") return `<td class="l">${SEC[r.sec] || ""}</td>`;
+      if (c.r) return `<td class="${r[c.key] < 0 ? "down" : ""}">${r[c.key] == null || !isFinite(r[c.key]) ? "–" : r[c.key].toFixed(1) + "%"}</td>`;
       if (c.key === "name") return `<td class="l">${r.name}${r.isNew ? '<span class="new" title="최근 공시 (수집일·직전 영업일 접수)">N</span>' : ""}</td>`;
       if (c.key === "link") return `<td class="l">${r.rno ? `<a class="dartlink" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${r.rno}" target="_blank" rel="noopener">보고서</a>` : "–"}</td>`;
       if (c.key === "cls") return `<td class="l">${CLS[r.cls] || r.cls}</td>`;
@@ -134,11 +170,11 @@ function render() {
       if (c.key === "opm" || c.key === "debt" || c.key === "dep") return `<td>${r[c.key] == null ? "–" : r[c.key].toFixed(1) + "%"}</td>`;
       return `<td>${fmt(r[c.key])}</td>`;
     }).join("") + "</tr>");
-    if (state.open === r.cc) html.push(detail(r));
+    if (state.open === r.cc) html.push(state.view === "fin" ? finDetail(r) : detail(r));
   }
   $("#tbl tbody").innerHTML = html.join("");
   // 새 공시 수: 이 필터 안 / 전체 — 다른 필터에 숨은 새 공시도 알 수 있게
-  const nNew = rows.filter(r => r.isNew).length, nAll = ROWS.filter(r => r.isNew).length;
+  const nNew = rows.filter(r => r.isNew).length, nAll = ROWS.filter(r => r.isNew && (state.view === "fin") === !!r.sec).length;
   $("#status").textContent = `${state.period}${state.mode === "c" ? " 누적" : ""} · ${rows.length.toLocaleString("ko-KR")}개사` +
     ` · 새 공시(N) ${nNew}건${nAll !== nNew ? ` (전체 ${nAll}건)` : ""}` +
     (rows.length > 1000 ? " (상위 1,000개 표시 — 검색·필터로 좁혀주세요)" : "");
@@ -172,7 +208,32 @@ function detail(r) {
     </tbody></table></td></tr>`;
 }
 
+function finDetail(r) {
+  const c = E.companies[r.cc];
+  const ps = E.periods.filter(p => c.d[p]);
+  const line = (lab, f) => `<tr><th class="l">${lab}</th>${ps.map(p => `<td>${f(c.d[p], p)}</td>`).join("")}</tr>`;
+  const bal = Object.entries(INST).map(([k, n]) => `${n} ${fmt(r.bal[k])}`).join(" · ");
+  const pc = x => x == null || !isFinite(x) ? "–" : x.toFixed(1) + "%";
+  return `<tr class="detail"><td colspan="${FCOLS.length}">
+    <div class="muted" style="margin-bottom:6px">${SEC[r.sec]} · ${c.fs === "CFS" ? "연결" : "별도"} · 미상환 잔액(${r.balAsof || "–"}, 억원, 회사채는 공모): ${bal}</div>
+    <table><thead><tr><th class="l"></th>${ps.map(p => c.d[p].rs ? `<th title="이후 보고서에서 회사가 재작성한 숫자">${p}*</th>` : `<th>${p}</th>`).join("")}</tr></thead><tbody>
+      ${line(state.mode === "c" ? "영업이익(누적)" : "영업이익", v => fmt(pick(v, "op")))}
+      ${line(state.mode === "c" ? "순이익(누적)" : "순이익", v => fmt(pick(v, "ni")))}
+      ${line("ROE(연환산)", (v, p) => pc(roe(c.d, p)))}
+      ${line("자산총계", v => fmt(v.asset))}
+      ${line("부채총계", v => fmt(v.liab))}
+      ${line("자본총계", v => fmt(v.eq))}
+      ${line("자본 / 자산", v => v.asset > 0 && v.eq != null ? pc(v.eq / v.asset * 100) : "–")}
+    </tbody></table></td></tr>`;
+}
+
 function bind() {
+  $("#sec").onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    state.sec = b.dataset.v;
+    $("#sec").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    render();
+  };
   $("#period").onchange = e => { state.period = e.target.value; build(); render(); };
   $("#mode").onclick = e => {
     const b = e.target.closest("button");
@@ -197,7 +258,7 @@ function bind() {
   };
   $("#tbl thead").onclick = e => {
     const k = e.target.closest("th")?.dataset.k; if (!k) return;
-    state.sort = state.sort.key === k ? { key: k, dir: -state.sort.dir } : { key: k, dir: COLS.find(c => c.key === k).l ? 1 : -1 };
+    state.sort = state.sort.key === k ? { key: k, dir: -state.sort.dir } : { key: k, dir: cols().find(c => c.key === k).l ? 1 : -1 };
     render();
   };
   $("#tbl tbody").onclick = e => {
@@ -444,13 +505,24 @@ function bindGroups() {
 // ───────── 탭 전환 ─────────
 function showTab(t) {
   $("#tabs").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
-  $("#tab-earn").hidden = t !== "earn";
+  $("#tab-earn").hidden = t !== "earn" && t !== "fin"; // 분기 실적·금융사는 같은 화면, 열 구성만 다름
   $("#tab-iss").hidden = t !== "iss";
   $("#tab-grp").hidden = t !== "grp";
+  if (t === "earn" || t === "fin") {
+    const fin = t === "fin";
+    $("#sec").hidden = !fin;
+    $("#note-earn").hidden = fin;
+    $("#note-fin").hidden = !fin;
+    if (state.view !== t) {
+      state.view = t; state.open = null;
+      if (!cols().some(c => c.key === state.sort.key)) state.sort = { key: "dt", dir: -1 };
+      if (E) render();
+    }
+  }
   try { location.hash = t; } catch (_) {}
 }
 $("#tabs").onclick = e => { const b = e.target.closest("button"); if (b) showTab(b.dataset.tab); };
-const tabFromHash = () => showTab(["#iss", "#grp"].includes(location.hash) ? location.hash.slice(1) : "earn");
+const tabFromHash = () => showTab(["#iss", "#grp", "#fin"].includes(location.hash) ? location.hash.slice(1) : "earn");
 window.addEventListener("hashchange", tabFromHash);
 tabFromHash();
 
