@@ -1,0 +1,62 @@
+name: build-db
+
+# 장기 재무 DB (2015Q1~, 연도별 SQLite) — Release 'db' 에서 내려받아 빈 곳만 채우고 바뀐 연도 파일만 다시 올림.
+# 처음 몇 주는 하루 한도 안에서 나눠 채우고, 다 채워지면 최근 분기 갱신·새 보고서만 받는다.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/build_db.py
+      - .github/workflows/build-db.yml
+  schedule:
+    - cron: "7 18 * * *"      # KST 03:07 (과거 분기 상세 백필 01:37 다음)
+
+permissions:
+  contents: write             # Release 파일 올리기
+
+concurrency:
+  group: update-data          # 다른 수집과 같은 그룹 → DART 키 동시 사용 방지
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+  TZ: Asia/Seoul
+  DB_MAX_CALLS: "13000"       # 하루 한도(약 2만) 중 낮 정기 수집 몫을 남겨 둠
+  DB_BUDGET_MIN: "150"
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Release 'db' 준비·내려받기
+        run: |
+          gh release view db >/dev/null 2>&1 || gh release create db --title "재무 DB (2015~)" --notes "DART 재무 데이터 장기 DB. 연도별 SQLite(fin_<연도>.sqlite.gz). 표 구조는 scripts/build_db.py 맨 위 설명 참고. 매일 밤 자동 갱신."
+          mkdir -p db
+          n=$(gh release view db --json assets -q '[.assets[] | select(.name | startswith("fin_"))] | length')
+          # 이미 올린 파일이 있는데 내려받기에 실패하면 여기서 멈춤 (빈 DB로 덮어쓰지 않게)
+          if [ "$n" -gt 0 ]; then gh release download db -p "fin_*.sqlite.gz" -D db --clobber; fi
+          for f in db/*.gz; do [ -e "$f" ] && gunzip -f "$f"; done
+          [ "$(ls db/*.sqlite 2>/dev/null | wc -l)" -ge "$n" ] || { echo "내려받은 파일 수 부족" >&2; exit 1; }
+          ls -la db
+      - name: DB 채우기
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: python scripts/build_db.py
+      - name: 바뀐 연도 파일 올리기
+        if: always()
+        run: |
+          [ -s db/changed.txt ] || { echo "바뀐 파일 없음"; exit 0; }
+          for y in $(cat db/changed.txt); do
+            gzip -kf "db/fin_${y}.sqlite"
+            gh release upload db "db/fin_${y}.sqlite.gz" --clobber
+          done
+          ls -la db
