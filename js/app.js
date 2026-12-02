@@ -42,23 +42,29 @@ function turn(cur, prev) { // 흑자전환/적자전환/적자지속
 const pick = (v, k) => v == null ? null : (state.mode === "c" ? v["c" + k] : v[k]) ?? null;
 function prevYear(p) { return `${+p.slice(0, 4) - 1}${p.slice(4)}`; }
 
+// grp: 머리 첫 줄 묶음 (같은 grp 가 이어지면 한 칸으로), label "@py"/"@p" = 전년 동기·당기 분기명
+const FS_COL = { key: "fsd", label: "연결/별도", l: true };
+const pair = (k, grp, t) => [
+  { key: k + "P", label: "@py", grp },
+  { key: k, label: "@p", grp },
+  { key: k + "Y", label: "증감률", g: true, t, grp },
+];
 const COLS = [
   { key: "name", label: "회사명", l: true },
   { key: "link", label: "공시 링크", l: true, nosort: true },
   { key: "cls", label: "상장유형", l: true },
   { key: "inst", label: "발행", l: true, nosort: true },
-  { key: "rev", label: "매출" },
-  { key: "revY", label: "YoY", g: true },
-  { key: "op", label: "영업이익" },
-  { key: "opY", label: "YoY", g: true, t: "opT" },
-  { key: "opm", label: "영업이익률" },
-  { key: "ni", label: "순이익" },
-  { key: "niY", label: "YoY", g: true, t: "niT" },
-  { key: "debt", label: "부채비율" },
-  { key: "dep", label: "차입금의존도" },
+  FS_COL,
+  ...pair("rev", "매출액(영업수익)"),
+  ...pair("op", "영업이익", "opT"),
+  ...pair("ni", "순이익", "niT"),
+  { key: "opm", label: "영업이익률", r: true },
+  { key: "nim", label: "순이익률", r: true },
+  { key: "debt", label: "부채비율", r: true },
+  { key: "dep", label: "차입금의존도", r: true },
   { key: "dt", label: "공시일" },
 ];
-// 금융사: 매출·부채비율·차입금의존도 대신 ROE·자본
+// 금융사: 매출·부채비율·차입금의존도 대신 ROA·ROE·자본
 const SEC = { bank: "은행·금융지주", life: "생명보험", nonlife: "손해보험·재보험", card: "카드·캐피탈", sec: "증권", etc: "기타 금융" };
 const FCOLS = [
   { key: "name", label: "회사명", l: true },
@@ -66,10 +72,9 @@ const FCOLS = [
   { key: "sec", label: "업권", l: true },
   { key: "cls", label: "상장유형", l: true },
   { key: "inst", label: "발행", l: true, nosort: true },
-  { key: "op", label: "영업이익" },
-  { key: "opY", label: "YoY", g: true, t: "opT" },
-  { key: "ni", label: "순이익" },
-  { key: "niY", label: "YoY", g: true, t: "niT" },
+  FS_COL,
+  ...pair("op", "영업이익", "opT"),
+  ...pair("ni", "순이익", "niT"),
   { key: "roa", label: "ROA(연환산)", r: true, d: 2 },
   { key: "roe", label: "ROE(연환산)", r: true },
   { key: "asset", label: "자산총계" },
@@ -89,6 +94,31 @@ function roe(d, p, k = "eq") {
   return avg > 0 ? ni * (state.mode === "c" ? 4 / q : 4) / avg * 100 : null;
 }
 
+// 두 줄 머리: 묶음(grp) 있는 열은 첫 줄에 묶음 이름, 둘째 줄에 열 이름 / 없는 열은 두 줄 합침
+function head(cols, key, dir) {
+  const lab = c => c.label === "@p" ? state.period : c.label === "@py" ? prevYear(state.period) : c.label;
+  const th = (c, span) => `<th class="${c.l ? "l" : ""}"${span} data-k="${c.nosort ? "" : c.key}">${lab(c)}${key === c.key ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`;
+  let r1 = "", r2 = "";
+  for (let i = 0; i < cols.length; i++) {
+    const c = cols[i];
+    if (!c.grp) { r1 += th(c, ' rowspan="2"'); continue; }
+    let n = 1;
+    while (cols[i + n] && cols[i + n].grp === c.grp) n++;
+    r1 += `<th class="grp" colspan="${n}">${c.grp}${state.mode === "c" ? "(누적)" : ""}</th>`;
+    for (let j = 0; j < n; j++) r2 += th(cols[i + j], "");
+    i += n - 1;
+  }
+  return `<tr>${r1}</tr>${r2 ? `<tr>${r2}</tr>` : ""}`;
+}
+// 둘째 줄 머리도 스크롤 때 고정: 첫 줄 높이만큼 아래에
+function stickHead(sel) {
+  const rows = document.querySelectorAll(`${sel} > thead > tr`); // 펼친 상세 표의 머리는 제외
+  if (rows.length > 1) {
+    const h = rows[0].getBoundingClientRect().height;
+    rows[1].querySelectorAll("th").forEach(t => t.style.top = h + "px");
+  }
+}
+
 function build() {
   const p = state.period, py = prevYear(p);
   ROWS = [];
@@ -99,14 +129,15 @@ function build() {
     const y = c.d[py] || {};
     ROWS.push({
       cc, name: u.name || cc, cls: u.cls || "E", listed: !!u.listed, issuer: u.issuer || [],
-      bal: u.bal || {}, balAsof: u.bal_asof, fs: c.fs, sec: c.sec || "",
+      bal: u.bal || {}, balAsof: u.bal_asof, fs: c.fs, fsd: c.fs === "CFS" ? "연결" : "별도", sec: c.sec || "",
       asset: v.asset ?? null, eq: v.eq ?? null, roe: roe(c.d, p), roa: roe(c.d, p, "asset"),
       eqQ: (() => { const b = c.d[prevQ(p)]; return b && b.eq > 0 && v.eq != null ? (v.eq / b.eq - 1) * 100 : null; })(),
       ...(() => {
         const rev = pick(v, "rev"), op = pick(v, "op"), ni = pick(v, "ni");
         const pr = pick(y, "rev"), po = pick(y, "op"), pn = pick(y, "ni");
         return {
-          rev, revY: growth(rev, pr),
+          rev, revY: growth(rev, pr), revP: pr, opP: po, niP: pn,
+          nim: rev && ni != null ? ni / rev * 100 : null,
           op, opY: growth(op, po), opT: turn(op, po),
           opm: rev && op != null ? op / rev * 100 : null,
           ni, niY: growth(ni, pn), niT: turn(ni, pn),
@@ -150,14 +181,14 @@ function render() {
   });
 
   const COLS = cols();
-  $("#tbl thead").innerHTML = "<tr>" + COLS.map(c =>
-    `<th class="${c.l ? "l" : ""}" data-k="${c.nosort ? "" : c.key}">${c.label}${key === c.key ? (dir > 0 ? " ▲" : " ▼") : ""}</th>`
-  ).join("") + "</tr>";
+  $("#tbl thead").innerHTML = head(COLS, key, dir);
+  stickHead("#tbl");
 
   const html = [];
   for (const r of rows.slice(0, 1000)) {
     html.push(`<tr class="row" data-cc="${r.cc}">` + COLS.map(c => {
       if (c.key === "sec") return `<td class="l">${SEC[r.sec] || ""}</td>`;
+      if (c.key === "fsd") return `<td class="l">${r.fsd}</td>`;
       if (c.r) return `<td class="${r[c.key] < 0 ? "down" : ""}">${r[c.key] == null || !isFinite(r[c.key]) ? "–" : r[c.key].toFixed(c.d || 1) + "%"}</td>`;
       if (c.key === "name") return `<td class="l">${r.name}${r.isNew ? '<span class="new" title="최근 공시 (수집일·직전 영업일 접수)">N</span>' : ""}</td>`;
       if (c.key === "link") return `<td class="l">${r.rno ? `<a class="dartlink" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${r.rno}" target="_blank" rel="noopener">보고서</a>` : "–"}</td>`;

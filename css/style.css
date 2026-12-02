@@ -55,3 +55,4 @@ tr.detail th { position:static; cursor:default; }
 .dartlink { color:var(--link, #2563eb); text-decoration:none; }
 .dartlink:hover { text-decoration:underline; }
 .amend { display:inline-block; margin:0 5px; padding:0 4px; border-radius:3px; border:1px solid var(--muted); color:var(--muted); font-size:10px; font-weight:600; line-height:14px; vertical-align:1px; }
+th.grp { text-align:center; border-left:1px solid var(--line); border-right:1px solid var(--line); cursor:default; }
