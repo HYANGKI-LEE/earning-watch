@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 
 import dart
+import prelim
 
 WORKERS = int(os.environ.get("DART_WORKERS", "10"))
 
@@ -301,11 +302,24 @@ def main() -> None:
             if ind := industry(C.get(cc, {})):
                 companies[cc]["ind"] = ind
 
+    # 잠정실적(공정공시) — 정기보고서보다 먼저 나오는 숫자. 실패해도 실적 저장은 계속
+    periods = [f"{y}Q{q}" for y, q in quarters]
+    pre = dart.load_json("earnings.json", {}).get("prelim")
+    try:
+        pre = prelim.update(pre, set(codes), date.today().isoformat())
+        pre["data"] = {cc: {p: v for p, v in per.items() if p in periods} for cc, per in pre["data"].items()}
+        pre["data"] = {cc: per for cc, per in pre["data"].items() if per}
+    except dart.DartLimitError:
+        raise
+    except Exception:
+        print(f"잠정실적 실패(지난 값 유지): {traceback.format_exc()}", file=sys.stderr, flush=True)
+
     dart.save_json("earnings.json", {
         "updated": date.today().isoformat(),
         "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),  # 수집 시각(KST, TZ=Asia/Seoul)
-        "periods": [f"{y}Q{q}" for y, q in quarters],
+        "periods": periods,
         "companies": companies,
+        "prelim": pre or {},
     }, compact=True)
     print(f"실적 저장: {len(companies):,}개사")
 

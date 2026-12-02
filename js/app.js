@@ -62,6 +62,8 @@ const COLS = [
   { key: "nim", label: "순이익률", r: true },
   { key: "debt", label: "부채비율", r: true },
   { key: "dep", label: "차입금의존도", r: true },
+  { key: "st", label: "잠정/확정", l: true },
+  { key: "pdt", label: "잠정 발표일" },
   { key: "dt", label: "공시일" },
 ];
 // 금융사: 매출·부채비율·차입금의존도 대신 ROA·ROE·자본
@@ -80,6 +82,8 @@ const FCOLS = [
   { key: "asset", label: "자산총계" },
   { key: "eq", label: "자본총계" },
   { key: "eqQ", label: "자본 QoQ", g: true },
+  { key: "st", label: "잠정/확정", l: true },
+  { key: "pdt", label: "잠정 발표일" },
   { key: "dt", label: "공시일" },
 ];
 const cols = () => state.view === "fin" ? FCOLS : COLS;
@@ -119,19 +123,36 @@ function stickHead(sel) {
   }
 }
 
+// 잠정실적: {분기: {CFS|OFS: {rno, dt, unit, rev, op, ni, crev, ...}}} — 회사 기준(연결/별도)과 같은 것 우선
+function prelimOf(cc, p, fs) {
+  const pp = E.prelim && E.prelim.data && E.prelim.data[cc] && E.prelim.data[cc][p];
+  if (!pp) return null;
+  const k = pp[fs] ? fs : pp.CFS ? "CFS" : "OFS";
+  return pp[k] ? { ...pp[k], fs: k } : null;
+}
+
 function build() {
   const p = state.period, py = prevYear(p);
+  const PRE = (E.prelim && E.prelim.data) || {};
   ROWS = [];
-  for (const [cc, c] of Object.entries(E.companies)) {
-    const v = c.d[p];
-    if (!v || !v.rno) continue; // 비교 열로만 채워진 기간(보고서 없음)은 목록에서 제외
+  for (const cc of new Set([...Object.keys(E.companies), ...Object.keys(PRE)])) {
+    const c = E.companies[cc] || { d: {}, fs: "CFS" };
+    const pre = prelimOf(cc, p, c.fs);
+    let v = c.d[p], st = "확정", fs = c.fs;
+    if (!v || !v.rno) {                 // 정기보고서 전: 잠정실적이 있으면 그 숫자로
+      if (!pre) continue;               // 비교 열로만 채워진 기간(보고서 없음)은 목록에서 제외
+      v = pre; st = "잠정"; fs = pre.fs;
+    }
     const u = U.companies[cc] || {};
-    const y = c.d[py] || {};
+    // 전년 동기는 정기보고서 값 — 잠정이 회사 기준과 연결/별도가 다르면 비교하지 않음
+    const y = st === "잠정" && fs !== c.fs ? {} : (c.d[py] || {});
     ROWS.push({
       cc, name: u.name || cc, cls: u.cls || "E", listed: !!u.listed, issuer: u.issuer || [],
-      bal: u.bal || {}, balAsof: u.bal_asof, fs: c.fs, fsd: c.fs === "CFS" ? "연결" : "별도", sec: c.sec || "",
-      asset: v.asset ?? null, eq: v.eq ?? null, roe: roe(c.d, p), roa: roe(c.d, p, "asset"),
-      eqQ: (() => { const b = c.d[prevQ(p)]; return b && b.eq > 0 && v.eq != null ? (v.eq / b.eq - 1) * 100 : null; })(),
+      bal: u.bal || {}, balAsof: u.bal_asof, fs, fsd: fs === "CFS" ? "연결" : "별도", sec: c.sec || "",
+      st, pdt: pre ? pre.dt : "", prno: pre ? pre.rno : "",
+      asset: v.asset ?? null, eq: v.eq ?? null,
+      roe: st === "확정" ? roe(c.d, p) : null, roa: st === "확정" ? roe(c.d, p, "asset") : null,
+      eqQ: (() => { const b = c.d[prevQ(p)]; return st === "확정" && b && b.eq > 0 && v.eq != null ? (v.eq / b.eq - 1) * 100 : null; })(),
       ...(() => {
         const rev = pick(v, "rev"), op = pick(v, "op"), ni = pick(v, "ni");
         const pr = pick(y, "rev"), po = pick(y, "op"), pn = pick(y, "ni");
@@ -145,8 +166,8 @@ function build() {
       })(),
       debt: v.eq > 0 ? v.liab / v.eq * 100 : null,
       // 차입금의존도 = 차입금 ÷ 자산총계 (상세 재무제표가 이 분기 것일 때만)
-      dep: F[cc] && F[cc].p === p && !F[cc].na ? F[cc].dep : null,
-      // 공시일 = 최초 보고서 접수일 (정정 공시는 r0 = 최초 접수번호, 링크는 정정본)
+      dep: st === "확정" && F[cc] && F[cc].p === p && !F[cc].na ? F[cc].dep : null,
+      // 공시일 = 표 숫자의 공시 날짜 (확정: 최초 정기보고서 접수일, 정정은 r0 / 잠정: 잠정실적 공시일)
       dt: firstDt(v), amd: v.r0 ? v.dt : "", rno: v.rno || "",
       // 같은 날 공시는 접수번호(일련번호) 순서로 최신이 위로
       dtKey: v.r0 || v.rno || v.dt,
@@ -189,9 +210,11 @@ function render() {
     html.push(`<tr class="row" data-cc="${r.cc}">` + COLS.map(c => {
       if (c.key === "sec") return `<td class="l">${SEC[r.sec] || ""}</td>`;
       if (c.key === "fsd") return `<td class="l">${r.fsd}</td>`;
+      if (c.key === "st") return `<td class="l">${r.st === "잠정" ? '<span class="pre" title="정기보고서 전 잠정실적(공정공시) 숫자">잠정</span>' : "확정"}</td>`;
+      if (c.key === "pdt") return `<td>${r.prno ? `<a class="dartlink" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${r.prno}" target="_blank" rel="noopener" title="잠정실적 공시">${fmtDt(r.pdt)}</a>` : "–"}</td>`;
       if (c.r) return `<td class="${r[c.key] < 0 ? "down" : ""}">${r[c.key] == null || !isFinite(r[c.key]) ? "–" : r[c.key].toFixed(c.d || 1) + "%"}</td>`;
       if (c.key === "name") return `<td class="l">${r.name}${r.isNew ? '<span class="new" title="최근 공시 (수집일·직전 영업일 접수)">N</span>' : ""}</td>`;
-      if (c.key === "link") return `<td class="l">${r.rno ? `<a class="dartlink" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${r.rno}" target="_blank" rel="noopener">보고서</a>` : "–"}</td>`;
+      if (c.key === "link") return `<td class="l">${r.rno ? `<a class="dartlink" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${r.rno}" target="_blank" rel="noopener">${r.st === "잠정" ? "잠정공시" : "보고서"}</a>` : "–"}</td>`;
       if (c.key === "cls") return `<td class="l">${CLS[r.cls] || r.cls}</td>`;
       if (c.key === "inst") return `<td class="l">${r.issuer.map(i => `<span class="badge">${INST[i]}</span>`).join("")}</td>`;
       if (c.key === "dt") return `<td>${amendTag(r.amd, r.dt)}${fmtDt(r.dt)}</td>`;
@@ -209,12 +232,23 @@ function render() {
   // 새 공시 수: 이 필터 안 / 전체 — 다른 필터에 숨은 새 공시도 알 수 있게
   const nNew = rows.filter(r => r.isNew).length, nAll = ROWS.filter(r => r.isNew && (state.view === "fin") === !!r.sec).length;
   $("#status").textContent = `${state.period}${state.mode === "c" ? " 누적" : ""} · ${rows.length.toLocaleString("ko-KR")}개사` +
+    (rows.some(r => r.st === "잠정") ? ` (잠정 ${rows.filter(r => r.st === "잠정").length}개사)` : "") +
     ` · 새 공시(N) ${nNew}건${nAll !== nNew ? ` (전체 ${nAll}건)` : ""}` +
     (rows.length > 1000 ? " (상위 1,000개 표시 — 검색·필터로 좁혀주세요)" : "");
 }
 
+// 상세 맨 위 잠정실적 한 줄 (정기보고서가 나온 뒤에도 비교용으로)
+function preLine(r) {
+  const v = prelimOf(r.cc, state.period, r.fs);
+  if (!v) return "";
+  const k = x => fmt(state.mode === "c" ? v["c" + x] : v[x]);
+  return `<div class="muted" style="margin-bottom:6px">잠정실적(${state.period}${state.mode === "c" ? " 누적" : ""}, ${fmtDt(v.dt)} 공시, ${v.fs === "CFS" ? "연결" : "별도"}, 억원): ` +
+    `매출 ${k("rev")} · 영업이익 ${k("op")} · 순이익 ${k("ni")}${v.nic != null ? ` (지배주주 ${k("nic")})` : ""}</div>`;
+}
+
 function detail(r) {
   const c = E.companies[r.cc];
+  if (!c) return `<tr class="detail"><td colspan="${COLS.length}">${preLine(r)}</td></tr>`;
   const ps = E.periods.filter(p => c.d[p]); // 과거 → 최신 (최신이 오른쪽)
   const line = (lab, f) => `<tr><th class="l">${lab}</th>${ps.map(p => `<td>${f(c.d[p])}</td>`).join("")}</tr>`;
   const bal = Object.entries(INST).map(([k, n]) => `${n} ${fmt(r.bal[k])}`).join(" · ");
@@ -224,7 +258,7 @@ function detail(r) {
       (f.items.length ? ` = ${f.items.map(([n, a]) => `${n} ${fmt(a)}`).join(" + ")}` : "") +
       ` · 차입금의존도 ${f.dep == null ? "–" : f.dep.toFixed(1) + "%"}</div>`
     : "";
-  return `<tr class="detail"><td colspan="${COLS.length}">${indLine(c)}
+  return `<tr class="detail"><td colspan="${COLS.length}">${indLine(c)}${preLine(r)}
     <div class="muted" style="margin-bottom:6px">${c.fs === "CFS" ? "연결" : "별도"} · 미상환 잔액(${r.balAsof || "–"}, 억원, 회사채는 공모): ${bal}</div>${brw}
     <table><thead><tr><th class="l"></th>${ps.map(p => c.d[p].rs ? `<th title="이후 보고서에서 회사가 재작성한 숫자">${p}*</th>` : `<th>${p}</th>`).join("")}</tr></thead><tbody>
       ${line(state.mode === "c" ? "매출(누적)" : "매출", v => fmt(pick(v, "rev")))}
@@ -247,11 +281,12 @@ const indLine = c => c.ind || c.sec
 
 function finDetail(r) {
   const c = E.companies[r.cc];
+  if (!c) return `<tr class="detail"><td colspan="${FCOLS.length}">${preLine(r)}</td></tr>`;
   const ps = E.periods.filter(p => c.d[p]);
   const line = (lab, f) => `<tr><th class="l">${lab}</th>${ps.map(p => `<td>${f(c.d[p], p)}</td>`).join("")}</tr>`;
   const bal = Object.entries(INST).map(([k, n]) => `${n} ${fmt(r.bal[k])}`).join(" · ");
   const pc = x => x == null || !isFinite(x) ? "–" : x.toFixed(1) + "%";
-  return `<tr class="detail"><td colspan="${FCOLS.length}">${indLine(c)}
+  return `<tr class="detail"><td colspan="${FCOLS.length}">${indLine(c)}${preLine(r)}
     <div class="muted" style="margin-bottom:6px">${c.fs === "CFS" ? "연결" : "별도"} · 미상환 잔액(${r.balAsof || "–"}, 억원, 회사채는 공모): ${bal}</div>
     <table><thead><tr><th class="l"></th>${ps.map(p => c.d[p].rs ? `<th title="이후 보고서에서 회사가 재작성한 숫자">${p}*</th>` : `<th>${p}</th>`).join("")}</tr></thead><tbody>
       ${line(state.mode === "c" ? "영업이익(누적)" : "영업이익", v => fmt(pick(v, "op")))}
