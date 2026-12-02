@@ -286,9 +286,12 @@ def main() -> None:
     companies: dict[str, dict] = {}
     C = dart.load_json("company.json", {"companies": {}})["companies"]
     for cc in codes:
-        # 연결(CFS) 우선, 없으면 별도(OFS) — 기업 단위로 하나로 통일
-        has_cfs = any("CFS" in raw[p].get(cc, {}) for p in raw)
-        fsd = "CFS" if has_cfs else "OFS"
+        # 연결(CFS) 우선, 없으면 별도(OFS) — 가장 최근 보고서 기준으로 기업 단위 통일
+        # (분기마다 섞으면 YoY가 연결↔별도 비교가 됨. 자회사가 없어져 별도만 내기 시작한 회사도 최신 분기가 빠지지 않게)
+        held = [p for p in raw if cc in raw[p]]
+        if not held:
+            continue
+        fsd = "CFS" if "CFS" in raw[max(held)][cc] else "OFS"
         d = build(raw, cc, fsd)
         if d:
             mark_amended(cc, d, first)
