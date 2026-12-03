@@ -64,7 +64,7 @@ const COLS = [
   { key: "dep", label: "차입금의존도", r: true },
   { key: "st", label: "잠정/확정", l: true },
   { key: "pdt", label: "잠정 발표일" },
-  { key: "dt", label: "공시일" },
+  { key: "dt", label: "확정 발표일" },
 ];
 // 금융사: 매출·부채비율·차입금의존도 대신 ROA·ROE·자본
 const SEC = { bank: "은행·금융지주", life: "생명보험", nonlife: "손해보험·재보험", card: "카드·캐피탈", sec: "증권", etc: "기타 금융" };
@@ -84,7 +84,7 @@ const FCOLS = [
   { key: "eqQ", label: "자본 QoQ", g: true },
   { key: "st", label: "잠정/확정", l: true },
   { key: "pdt", label: "잠정 발표일" },
-  { key: "dt", label: "공시일" },
+  { key: "dt", label: "확정 발표일" },
 ];
 const cols = () => state.view === "fin" ? FCOLS : COLS;
 function prevQ(p) { const y = +p.slice(0, 4), q = +p.slice(5); return q === 1 ? `${y - 1}Q4` : `${y}Q${q - 1}`; }
@@ -167,8 +167,8 @@ function build() {
       debt: v.eq > 0 ? v.liab / v.eq * 100 : null,
       // 차입금의존도 = 차입금 ÷ 자산총계 (상세 재무제표가 이 분기 것일 때만)
       dep: st === "확정" && F[cc] && F[cc].p === p && !F[cc].na ? F[cc].dep : null,
-      // 공시일 = 표 숫자의 공시 날짜 (확정: 최초 정기보고서 접수일, 정정은 r0 / 잠정: 잠정실적 공시일)
-      dt: firstDt(v), amd: v.r0 ? v.dt : "", rno: v.rno || "",
+      // 확정 발표일 = 최초 정기보고서 접수일(정정은 r0) — 잠정만 있으면 빈칸, 정렬은 dtKey(잠정 공시 순서 포함)
+      dt: st === "확정" ? firstDt(v) : "", amd: st === "확정" && v.r0 ? v.dt : "", rno: v.rno || "",
       // 같은 날 공시는 접수번호(일련번호) 순서로 최신이 위로
       dtKey: v.r0 || v.rno || v.dt,
       isNew: !!NEW_FROM && firstDt(v) >= NEW_FROM, // 정정 공시는 새 실적이 아니므로 N 없음
@@ -217,7 +217,7 @@ function render() {
       if (c.key === "link") return `<td class="l">${r.rno ? `<a class="dartlink" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${r.rno}" target="_blank" rel="noopener">${r.st === "잠정" ? "잠정공시" : "보고서"}</a>` : "–"}</td>`;
       if (c.key === "cls") return `<td class="l">${CLS[r.cls] || r.cls}</td>`;
       if (c.key === "inst") return `<td class="l">${r.issuer.map(i => `<span class="badge">${INST[i]}</span>`).join("")}</td>`;
-      if (c.key === "dt") return `<td>${amendTag(r.amd, r.dt)}${fmtDt(r.dt)}</td>`;
+      if (c.key === "dt") return `<td>${r.dt ? amendTag(r.amd, r.dt) + fmtDt(r.dt) : "–"}</td>`;
       if (c.g) {
         const t = c.t && r[c.t];
         if (t) return `<td class="${t === "흑전" ? "up" : "down"}">${t}</td>`;
