@@ -340,13 +340,22 @@ const histNote = cc => H[cc] === "loading" ? `<div class="muted" style="margin-b
 function chartSpecs(r) {
   const M = hmap(r.cc), ps = Object.keys(M);
   const cats = ps;
-  const cm = state.mode === "c" ? "(누적)" : "";
+  // 누적 버튼이면 차트는 최근 4분기 합(LTM) — 연초 누적은 1분기마다 꺾여 추세가 안 보여서
+  const ltm = state.mode === "c";
+  const cm = ltm ? "(4분기 누적)" : "";
   const eok = x => x == null || !isFinite(x) ? null : Math.round(x / EOK);
   const r1 = x => x == null || !isFinite(x) ? null : Math.round(x * 100) / 100;
+  const prevQ = p => { let y = +p.slice(0, 4), q = +p.slice(5) - 1; if (!q) { y--; q = 4; } return `${y}Q${q}`; };
+  const flow = (p, k) => { // 분기 단독 또는 4분기 합 (4개 분기가 다 있어야)
+    if (!ltm) return M[p] && M[p][k] != null ? M[p][k] : null;
+    let s = 0;
+    for (let i = 0, q = p; i < 4; i++, q = prevQ(q)) { const v = M._all[q]; if (!v || v[k] == null) return null; s += v[k]; }
+    return s;
+  };
   const ser = f => ps.map(p => f(M[p], p));
   const fn = t => `${r.name}_${t}`;
   const opni = { title: `영업이익·순이익${cm}`, cats, unit: "억원", fname: fn("영업이익·순이익"),
-    bars: [{ name: "영업이익", y: ser(v => eok(pick(v, "op"))) }, { name: "순이익", y: ser(v => eok(pick(v, "ni"))) }] };
+    bars: [{ name: "영업이익", y: ser((v, p) => eok(flow(p, "op"))) }, { name: "순이익", y: ser((v, p) => eok(flow(p, "ni"))) }] };
   if (state.view === "fin") return [
     opni,
     { title: "ROE·ROA(연환산)", cats, unit: "%", unit2: "%", fname: fn("ROE·ROA"),
@@ -357,8 +366,8 @@ function chartSpecs(r) {
   ];
   return [
     { title: `매출·영업이익률${cm}`, cats, unit: "억원", unit2: "%", fname: fn("매출·영업이익률"),
-      bars: [{ name: "매출", y: ser(v => eok(pick(v, "rev"))) }],
-      lines2: [{ name: "영업이익률(우)", y: ser(v => { const a = pick(v, "rev"), o = pick(v, "op"); return a && o != null ? r1(o / a * 100) : null; }) }] },
+      bars: [{ name: "매출", y: ser((v, p) => eok(flow(p, "rev"))) }],
+      lines2: [{ name: "영업이익률(우)", y: ser((v, p) => { const a = flow(p, "rev"), o = flow(p, "op"); return a && o != null ? r1(o / a * 100) : null; }) }] },
     opni,
     { title: "부채비율·차입금의존도", cats, unit: "%", unit2: "%", fname: fn("부채비율·차입금의존도"),
       lines: [{ name: "부채비율", y: ser(v => v.eq > 0 ? r1(v.liab / v.eq * 100) : null) }],
