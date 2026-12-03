@@ -236,6 +236,8 @@ function render() {
     if (state.open === r.cc) html.push(state.view === "fin" ? finDetail(r) : detail(r));
   }
   $("#tbl tbody").innerHTML = html.join("");
+  const op = state.open && rows.find(r => r.cc === state.open);
+  if (op && E.companies[op.cc]) drawCharts($("#tbl .dcharts"), chartSpecs(op));
   // 새 공시 수: 이 필터 안 / 전체 — 다른 필터에 숨은 새 공시도 알 수 있게
   const nNew = rows.filter(r => r.isNew).length, nAll = ROWS.filter(r => r.isNew && (state.view === "fin") === !!r.sec).length;
   $("#status").textContent = `${state.period}${state.mode === "c" ? " 누적" : ""} · ${rows.length.toLocaleString("ko-KR")}개사` +
@@ -274,7 +276,7 @@ function detail(r) {
     : "";
   return `<tr class="detail"><td colspan="${COLS.length}">${indLine(c)}${preLine(r)}
     <div class="muted" style="margin-bottom:6px">${c.fs === "CFS" ? "연결" : "별도"} · 미상환 잔액(${r.balAsof || "–"}, 억원, 회사채는 공모): ${bal}</div>${brw}
-    <table><thead><tr><th class="l"></th>${ps.map(p => c.d[p].rs ? `<th title="이후 보고서에서 회사가 재작성한 숫자">${p}*</th>` : `<th>${p}</th>`).join("")}</tr></thead><tbody>
+    <div class="dflex"><table><thead><tr><th class="l"></th>${ps.map(p => c.d[p].rs ? `<th title="이후 보고서에서 회사가 재작성한 숫자">${p}*</th>` : `<th>${p}</th>`).join("")}</tr></thead><tbody>
       ${line(state.mode === "c" ? "매출(누적)" : "매출", v => fmt(pick(v, "rev")))}
       ${line(state.mode === "c" ? "영업이익(누적)" : "영업이익", v => fmt(pick(v, "op")))}
       ${line(state.mode === "c" ? "순이익(누적)" : "순이익", v => fmt(pick(v, "ni")))}
@@ -286,7 +288,38 @@ function detail(r) {
         const d = f && f.h ? f.h[p] : null; // 분기별 (상세 재무제표 기준)
         return `<td>${d == null ? "–" : d.toFixed(1) + "%"}</td>`;
       }).join("")}</tr>
-    </tbody></table></td></tr>`;
+    </tbody></table><div class="dcharts"></div></div></td></tr>`;
+}
+
+// 상세 옆 차트 (표와 같은 6개 분기, 분기/누적 버튼을 따름)
+function chartSpecs(r) {
+  const c = E.companies[r.cc], ps = E.periods.filter(p => c.d[p]);
+  const cats = ps.map(p => `${p.slice(2, 4)}.${p.slice(5)}Q`);
+  const cm = state.mode === "c" ? "(누적)" : "";
+  const eok = x => x == null || !isFinite(x) ? null : Math.round(x / EOK);
+  const r1 = x => x == null || !isFinite(x) ? null : Math.round(x * 100) / 100;
+  const ser = f => ps.map(p => f(c.d[p], p));
+  const fn = t => `${r.name}_${t}`;
+  const opni = { title: `영업이익·순이익${cm}`, cats, unit: "억원", fname: fn("영업이익·순이익"),
+    bars: [{ name: "영업이익", y: ser(v => eok(pick(v, "op"))) }, { name: "순이익", y: ser(v => eok(pick(v, "ni"))) }] };
+  if (state.view === "fin") return [
+    opni,
+    { title: "ROE·ROA(연환산)", cats, unit: "%", unit2: "%", fname: fn("ROE·ROA"),
+      lines: [{ name: "ROE", y: ser((v, p) => r1(roe(c.d, p))) }], lines2: [{ name: "ROA(우)", y: ser((v, p) => r1(roe(c.d, p, "asset"))) }] },
+    { title: "자산총계·자본/자산", cats, unit: "억원", unit2: "%", fname: fn("자산·자본비율"),
+      bars: [{ name: "자산총계", y: ser(v => eok(v.asset)) }],
+      lines2: [{ name: "자본/자산(우)", y: ser(v => v.asset > 0 && v.eq != null ? r1(v.eq / v.asset * 100) : null) }] },
+  ];
+  const f = F[r.cc];
+  return [
+    { title: `매출·영업이익률${cm}`, cats, unit: "억원", unit2: "%", fname: fn("매출·영업이익률"),
+      bars: [{ name: "매출", y: ser(v => eok(pick(v, "rev"))) }],
+      lines2: [{ name: "영업이익률(우)", y: ser(v => { const a = pick(v, "rev"), o = pick(v, "op"); return a && o != null ? r1(o / a * 100) : null; }) }] },
+    opni,
+    { title: "부채비율·차입금의존도", cats, unit: "%", unit2: "%", fname: fn("부채비율·차입금의존도"),
+      lines: [{ name: "부채비율", y: ser(v => v.eq > 0 ? r1(v.liab / v.eq * 100) : null) }],
+      lines2: [{ name: "차입금의존도(우)", y: ps.map(p => f && f.h && f.h[p] != null ? r1(f.h[p]) : null) }] },
+  ];
 }
 
 // 상세 맨 위: 업종(DART 업종코드 기준 KSIC 대›중›세분류), 금융사는 이 화면의 업권 분류도
@@ -302,7 +335,7 @@ function finDetail(r) {
   const pc = x => x == null || !isFinite(x) ? "–" : x.toFixed(1) + "%";
   return `<tr class="detail"><td colspan="${FCOLS.length}">${indLine(c)}${preLine(r)}
     <div class="muted" style="margin-bottom:6px">${c.fs === "CFS" ? "연결" : "별도"} · 미상환 잔액(${r.balAsof || "–"}, 억원, 회사채는 공모): ${bal}</div>
-    <table><thead><tr><th class="l"></th>${ps.map(p => c.d[p].rs ? `<th title="이후 보고서에서 회사가 재작성한 숫자">${p}*</th>` : `<th>${p}</th>`).join("")}</tr></thead><tbody>
+    <div class="dflex"><table><thead><tr><th class="l"></th>${ps.map(p => c.d[p].rs ? `<th title="이후 보고서에서 회사가 재작성한 숫자">${p}*</th>` : `<th>${p}</th>`).join("")}</tr></thead><tbody>
       ${line(state.mode === "c" ? "영업이익(누적)" : "영업이익", v => fmt(pick(v, "op")))}
       ${line(state.mode === "c" ? "순이익(누적)" : "순이익", v => fmt(pick(v, "ni")))}
       ${line("ROA(연환산)", (v, p) => { const x = roe(c.d, p, "asset"); return x == null || !isFinite(x) ? "–" : x.toFixed(2) + "%"; })}
@@ -311,7 +344,7 @@ function finDetail(r) {
       ${line("부채총계", v => fmt(v.liab))}
       ${line("자본총계", v => fmt(v.eq))}
       ${line("자본 / 자산", v => v.asset > 0 && v.eq != null ? pc(v.eq / v.asset * 100) : "–")}
-    </tbody></table></td></tr>`;
+    </tbody></table><div class="dcharts"></div></div></td></tr>`;
 }
 
 function bind() {

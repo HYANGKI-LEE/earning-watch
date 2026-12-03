@@ -63,3 +63,9 @@ th.grp { text-align:center; border-left:1px solid var(--line); border-right:1px 
 .xlbtn{border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:999px;padding:5px 12px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
 .xlbtn:hover{background:var(--hover)}
 .xlbtn::before{content:"⤓ ";color:#1d6f42}
+.dflex{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+.dcharts{display:flex;flex-wrap:wrap;gap:12px}
+.dcharts .chart{width:340px;aspect-ratio:8/6;background:#fff;border-radius:3px}
+.dcharts .chart.empty{display:flex;align-items:center;justify-content:center;color:#7f7f7f;font-size:12px}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1f2328;color:#fff;padding:8px 14px;border-radius:6px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:10}
+#toast.on{opacity:1}
