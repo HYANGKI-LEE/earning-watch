@@ -60,3 +60,6 @@ th.grp { text-align:center; border-left:1px solid var(--line); border-right:1px 
 @media (prefers-color-scheme: dark) { .pre { background:#78350f; color:#fde68a; } }
 
 .linkbtn{background:none;border:0;padding:0;color:var(--on);cursor:pointer;font:inherit;text-decoration:underline}
+.xlbtn{border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:999px;padding:5px 12px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+.xlbtn:hover{background:var(--hover)}
+.xlbtn::before{content:"⤓ ";color:#1d6f42}

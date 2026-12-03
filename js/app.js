@@ -3,7 +3,7 @@ const $ = s => document.querySelector(s);
 // view: earn = 일반 기업 / fin = 금융사 (같은 화면을 열 구성만 바꿔 씀)
 const state = { view: "earn", sec: "all", period: null, mode: "c", group: "issuer", inst: new Set(), q: "", sort: { key: "recent", dir: -1 }, open: null };
 let U = null, E = null, F = {}, ROWS = []; // F: 상세 재무제표 요약(fs_index.json, 없어도 동작)
-let NEW_FROM = ""; // 이 날짜(YYYYMMDD) 이후 접수 공시에 N 표시 = 수집일 + 직전 영업일
+let NEW_FROM = "", LAST = null; // 이 날짜(YYYYMMDD) 이후 접수 공시에 N 표시 = 수집일 + 직전 영업일
 
 // 수집일의 직전 영업일 (월요일 → 금요일). 아침 수집 땐 당일 공시가 아직 없으므로 전날 것도 '새 공시'로
 function newFrom(day) {
@@ -210,9 +210,7 @@ function render() {
   $("#tbl thead").innerHTML = head(COLS, key, dir);
   stickHead("#tbl");
 
-  const html = [];
-  for (const r of rows.slice(0, 1000)) {
-    html.push(`<tr class="row" data-cc="${r.cc}">` + COLS.map(c => {
+  const rowHtml = r => `<tr class="row" data-cc="${r.cc}">` + COLS.map(c => {
       if (c.key === "sec") return `<td class="l">${SEC[r.sec] || ""}</td>`;
       if (c.key === "fsd") return `<td class="l">${r.fsd}</td>`;
       if (c.key === "st") return `<td class="l">${r.st === "잠정" ? '<span class="pre" title="정기보고서 전 잠정실적(공정공시) 숫자">잠정</span>' : "확정"}</td>`;
@@ -230,7 +228,11 @@ function render() {
       }
       if (c.key === "opm" || c.key === "debt" || c.key === "dep") return `<td>${r[c.key] == null ? "–" : r[c.key].toFixed(1) + "%"}</td>`;
       return `<td>${fmt(r[c.key])}</td>`;
-    }).join("") + "</tr>");
+    }).join("") + "</tr>";
+  LAST = { rows, rowHtml }; // 엑셀 받기: 1,000개 제한 없이 전체
+  const html = [];
+  for (const r of rows.slice(0, 1000)) {
+    html.push(rowHtml(r));
     if (state.open === r.cc) html.push(state.view === "fin" ? finDetail(r) : detail(r));
   }
   $("#tbl tbody").innerHTML = html.join("");
@@ -643,3 +645,69 @@ Promise.all([pU.catch(() => null), getJSON("data/earnings_sep.json")])
     bindGroups(); buildGroups(); renderGroups();
   })
   .catch(() => { $("#gstatus").textContent = "아직 그룹 실적 데이터가 없어요."; });
+
+// ── 엑셀 받기: 지금 보고 있는 표(탭·필터·정렬·분기/누적 그대로) ─────────────
+function sheetFrom(table, bodyRows) {
+  // 두 줄 머리(묶음 + 기간)를 한 줄로: '매출액(영업수익)(누적) 2026Q3'
+  const grid = [];
+  [...table.querySelectorAll(":scope > thead > tr")].forEach((tr, i) => {
+    grid[i] = grid[i] || [];
+    let j = 0;
+    for (const th of tr.children) {
+      while (grid[i][j] != null) j++;
+      const t = th.textContent.replace(/[▲▼]/g, "").trim(), cs = +th.colSpan || 1, rs = +th.rowSpan || 1;
+      for (let a = 0; a < rs; a++) for (let b = 0; b < cs; b++) (grid[i + a] = grid[i + a] || [])[j + b] = t;
+      j += cs;
+    }
+  });
+  const head = (grid[0] || []).map((_, j) => [...new Set(grid.map(r => r[j]))].filter(Boolean).join(" "));
+  const val = (td, h) => {
+    const c = td.cloneNode(true);
+    c.querySelectorAll(".new").forEach(x => x.remove()); // N 표시는 빼고
+    if (/링크/.test(h)) { const a = c.querySelector("a"); return a ? a.href : null; } // 공시 링크 → DART 주소
+    const bs = c.querySelectorAll(".badge");
+    if (bs.length) return [...bs].map(b => b.textContent.trim()).join(", "); // 발행: 회사채, CP
+    const t = c.textContent.replace(/\s+/g, " ").trim();
+    if (t === "" || t === "–") return null;
+    if (/코드/.test(h) || /^\d{4}\.\d{1,2}$/.test(t)) return t; // 기업코드(앞자리 0)·'2026.09' 같은 기준월은 글자로
+    let m = t.match(/^([+-]?[\d,]+(?:\.\d+)?)%$/);
+    if (m) return { pct: +(+m[1].replace(/,/g, "") / 100).toFixed(6) };
+    m = t.match(/^-?[\d,]+(?:\.\d+)?$/);
+    if (m) return +t.replace(/,/g, "");
+    return t;
+  };
+  const rows = bodyRows.map(tr => [...tr.children].map((td, j) => val(td, head[j])));
+  const widths = head.map(h => /링크/.test(h) ? 30 : /회사명|그룹|기업명/.test(h) ? 22 : /발행|업권/.test(h) ? 14 : Math.max(9, Math.min(16, h.length * 1.6)));
+  return { head, rows, widths };
+}
+function exportExcel() {
+  const tab = ["#iss", "#grp", "#fin"].includes(location.hash) ? location.hash.slice(1) : "earn";
+  const day = (E && E.updated ? E.updated : new Date().toISOString()).slice(0, 10).replace(/-/g, "");
+  let sh, name, title;
+  if (tab === "earn" || tab === "fin") {
+    if (!LAST) return;
+    const t = document.createElement("table");
+    t.innerHTML = `<thead>${$("#tbl thead").innerHTML}</thead><tbody>${LAST.rows.map(LAST.rowHtml).join("")}</tbody>`;
+    sh = sheetFrom(t, [...t.querySelectorAll("tbody > tr.row")]);
+    const lab = { all: "전체", issuer: "회사채CP발행사", listed: "상장사", "unlisted-issuer": "비상장발행사" }[state.group];
+    title = tab === "fin" ? "분기실적(금융사)" : "분기실적";
+    name = `${title}_${state.period}${state.mode === "c" ? "누적" : "분기"}_${lab}`;
+  } else if (tab === "grp") {
+    sh = sheetFrom($("#gtbl"), [...$("#gtbl").querySelectorAll(":scope > tbody > tr.row")]);
+    title = "그룹실적";
+    name = `${title}_${gst.period}${gst.mode === "c" ? "누적" : "분기"}`;
+  } else {
+    const t = $("#itbl");
+    sh = sheetFrom(t, [...t.querySelectorAll(":scope > tbody > tr")]);
+    const f = t.querySelector("tfoot tr");
+    if (f) { // 합계 줄: 앞 4칸을 묶은 칸 → 첫 칸에만
+      const cells = [...f.children], tot = [cells[0].textContent.trim(), null, null, null];
+      cells.slice(1).forEach(td => tot.push(+td.textContent.replace(/,/g, "") || null));
+      sh.rows.push(tot);
+    }
+    title = "발행사리스트";
+    name = title;
+  }
+  saveXlsx(`EarningWatch_${name}_${day}.xlsx`, title, sh.head, sh.rows, sh.widths);
+}
+document.addEventListener("click", e => { if (e.target.closest(".xlbtn")) exportExcel(); });
