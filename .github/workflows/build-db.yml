@@ -74,3 +74,9 @@ jobs:
             gh release upload db "db/fin_${y}.sqlite.gz" --clobber
           done
           ls -la db
+      - name: 회사별 과거 실적 파일 (화면 상세 20분기 표·차트용)
+        if: always() && steps.skip.outputs.skip != '1'
+        run: |
+          [ "$(ls db/*.sqlite 2>/dev/null | wc -l)" -gt 0 ] || { echo "DB 없음"; exit 0; }
+          python scripts/export_hist.py
+          bash scripts/commit_data.sh "data - 과거 분기 실적(장기 DB)" data/hist
