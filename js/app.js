@@ -289,7 +289,7 @@ function detail(r) {
       ${line("자본총계", v => fmt(v.eq))}
       ${line("부채비율", v => v.eq > 0 ? (v.liab / v.eq * 100).toFixed(1) + "%" : "–")}
       <tr><th class="l">차입금의존도</th>${ps.map(p => {
-        const d = f && f.h ? f.h[p] : null; // 분기별 (상세 재무제표 기준)
+        const d = depOf(r.cc, p); // 분기별 (상세 재무제표 기준)
         return `<td>${d == null ? "–" : d.toFixed(1) + "%"}</td>`;
       }).join("")}</tr>
     </tbody></table></div><div class="dcharts"></div></div></td></tr>`;
@@ -328,6 +328,12 @@ function hmap(cc) {
   Object.defineProperty(out, "_all", { value: M }); // roe 계산용
   return out;
 }
+// 차입금의존도(%): 최근 분기는 fs_index(h), 그 이전은 장기 DB 전체 재무제표로 계산한 값(hist.dep)
+function depOf(cc, p) {
+  const f = F[cc], h = H[cc];
+  if (f && f.h && f.h[p] != null) return f.h[p];
+  return h && typeof h === "object" && h.dep && h.dep[p] != null ? h.dep[p] : null;
+}
 const histNote = cc => H[cc] === "loading" ? `<div class="muted" style="margin-bottom:6px">과거 분기 불러오는 중…</div>` : "";
 
 // 상세 표 아래 차트 (표와 같은 최근 20개 분기, 분기/누적 버튼을 따름)
@@ -349,7 +355,6 @@ function chartSpecs(r) {
       bars: [{ name: "자산총계", y: ser(v => eok(v.asset)) }],
       lines2: [{ name: "자본/자산(우)", y: ser(v => v.asset > 0 && v.eq != null ? r1(v.eq / v.asset * 100) : null) }] },
   ];
-  const f = F[r.cc];
   return [
     { title: `매출·영업이익률${cm}`, cats, unit: "억원", unit2: "%", fname: fn("매출·영업이익률"),
       bars: [{ name: "매출", y: ser(v => eok(pick(v, "rev"))) }],
@@ -357,7 +362,7 @@ function chartSpecs(r) {
     opni,
     { title: "부채비율·차입금의존도", cats, unit: "%", unit2: "%", fname: fn("부채비율·차입금의존도"),
       lines: [{ name: "부채비율", y: ser(v => v.eq > 0 ? r1(v.liab / v.eq * 100) : null) }],
-      lines2: [{ name: "차입금의존도(우)", y: ps.map(p => f && f.h && f.h[p] != null ? r1(f.h[p]) : null) }] },
+      lines2: [{ name: "차입금의존도(우)", y: ps.map(p => { const d = depOf(r.cc, p); return d == null ? null : r1(d); }) }] },
   ];
 }
 
