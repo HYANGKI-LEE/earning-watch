@@ -58,3 +58,5 @@ tr.detail th { position:static; cursor:default; }
 th.grp { text-align:center; border-left:1px solid var(--line); border-right:1px solid var(--line); cursor:default; }
 .pre { display:inline-block; padding:0 5px; border-radius:3px; background:#fef3c7; color:#92400e; font-size:11px; font-weight:600; }
 @media (prefers-color-scheme: dark) { .pre { background:#78350f; color:#fde68a; } }
+
+.linkbtn{background:none;border:0;padding:0;color:var(--on);cursor:pointer;font:inherit;text-decoration:underline}

@@ -1,7 +1,7 @@
 // data/ 의 JSON만 읽는다 (API 직접 호출 금지)
 const $ = s => document.querySelector(s);
 // view: earn = 일반 기업 / fin = 금융사 (같은 화면을 열 구성만 바꿔 씀)
-const state = { view: "earn", sec: "all", period: null, mode: "c", group: "issuer", inst: new Set(), q: "", sort: { key: "dt", dir: -1 }, open: null };
+const state = { view: "earn", sec: "all", period: null, mode: "c", group: "issuer", inst: new Set(), q: "", sort: { key: "recent", dir: -1 }, open: null };
 let U = null, E = null, F = {}, ROWS = []; // F: 상세 재무제표 요약(fs_index.json, 없어도 동작)
 let NEW_FROM = ""; // 이 날짜(YYYYMMDD) 이후 접수 공시에 N 표시 = 수집일 + 직전 영업일
 
@@ -169,9 +169,14 @@ function build() {
       dep: st === "확정" && F[cc] && F[cc].p === p && !F[cc].na ? F[cc].dep : null,
       // 확정 발표일 = 최초 정기보고서 접수일(정정은 r0) — 잠정만 있으면 빈칸, 정렬은 dtKey(잠정 공시 순서 포함)
       dt: st === "확정" ? firstDt(v) : "", amd: st === "확정" && v.r0 ? v.dt : "", rno: v.rno || "",
-      // 같은 날 공시는 접수번호(일련번호) 순서로 최신이 위로
-      dtKey: v.r0 || v.rno || v.dt,
-      isNew: !!NEW_FROM && firstDt(v) >= NEW_FROM, // 정정 공시는 새 실적이 아니므로 N 없음
+      // 정렬 키 = 접수번호(같은 날은 일련번호 순서로 최신이 위로). 기본 정렬 recent = 잠정·확정 중 늦은 공시
+      ...(() => {
+        const cKey = st === "확정" ? (v.r0 || v.rno || v.dt) : null, pKey = pre ? pre.rno : null;
+        const cNew = st === "확정" && firstDt(v) >= NEW_FROM, pNew = !!pre && pre.dt >= NEW_FROM;
+        // N = 잠정이든 확정이든 최근에 나온 것 (정정 공시는 새 실적이 아니므로 N 없음)
+        return { cKey, pKey, recent: [cKey, pKey].filter(Boolean).sort().pop() || null,
+                 isNew: !!NEW_FROM && (cNew || pNew), newWhat: !NEW_FROM ? "" : cNew && pNew ? "잠정·확정" : cNew ? "확정" : pNew ? "잠정" : "" };
+      })(),
     });
   }
 }
@@ -192,7 +197,7 @@ function filtered() {
 
 function render() {
   const { key, dir } = state.sort;
-  const sk = key === "dt" ? "dtKey" : key;
+  const sk = key === "dt" ? "cKey" : key === "pdt" ? "pKey" : key;
   const rows = filtered().sort((a, b) => {
     const x = a[sk], y = b[sk];
     if (x == null && y == null) return 0;
@@ -213,7 +218,7 @@ function render() {
       if (c.key === "st") return `<td class="l">${r.st === "잠정" ? '<span class="pre" title="정기보고서 전 잠정실적(공정공시) 숫자">잠정</span>' : "확정"}</td>`;
       if (c.key === "pdt") return `<td>${r.prno ? `<a class="dartlink" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${r.prno}" target="_blank" rel="noopener" title="잠정실적 공시">${fmtDt(r.pdt)}</a>` : "–"}</td>`;
       if (c.r) return `<td class="${r[c.key] < 0 ? "down" : ""}">${r[c.key] == null || !isFinite(r[c.key]) ? "–" : r[c.key].toFixed(c.d || 1) + "%"}</td>`;
-      if (c.key === "name") return `<td class="l">${r.name}${r.isNew ? '<span class="new" title="최근 공시 (수집일·직전 영업일 접수)">N</span>' : ""}</td>`;
+      if (c.key === "name") return `<td class="l">${r.name}${r.isNew ? `<span class="new" title="최근 ${r.newWhat} 공시 (수집일·직전 영업일 접수)">N</span>` : ""}</td>`;
       if (c.key === "link") return `<td class="l">${r.rno ? `<a class="dartlink" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${r.rno}" target="_blank" rel="noopener">${r.st === "잠정" ? "잠정공시" : "보고서"}</a>` : "–"}</td>`;
       if (c.key === "cls") return `<td class="l">${CLS[r.cls] || r.cls}</td>`;
       if (c.key === "inst") return `<td class="l">${r.issuer.map(i => `<span class="badge">${INST[i]}</span>`).join("")}</td>`;
@@ -234,7 +239,14 @@ function render() {
   $("#status").textContent = `${state.period}${state.mode === "c" ? " 누적" : ""} · ${rows.length.toLocaleString("ko-KR")}개사` +
     (rows.some(r => r.st === "잠정") ? ` (잠정 ${rows.filter(r => r.st === "잠정").length}개사)` : "") +
     ` · 새 공시(N) ${nNew}건${nAll !== nNew ? ` (전체 ${nAll}건)` : ""}` +
+    (key === "recent" ? " · 최근 공시순(잠정·확정 중 늦은 것)" : "") +
     (rows.length > 1000 ? " (상위 1,000개 표시 — 검색·필터로 좁혀주세요)" : "");
+  if (key !== "recent") {  // 열 머리로 다른 정렬을 고른 뒤 기본(최근 공시순)으로 돌아가기
+    const b = document.createElement("button");
+    b.className = "linkbtn"; b.textContent = "최근 공시순으로";
+    b.onclick = () => { state.sort = { key: "recent", dir: -1 }; render(); };
+    $("#status").append(" · ", b);
+  }
 }
 
 // 상세 맨 위 잠정실적 한 줄 (정기보고서가 나온 뒤에도 비교용으로)
@@ -588,7 +600,7 @@ function showTab(t) {
     $("#note-fin").hidden = !fin;
     if (state.view !== t) {
       state.view = t; state.open = null;
-      if (!cols().some(c => c.key === state.sort.key)) state.sort = { key: "dt", dir: -1 };
+      if (state.sort.key !== "recent" && !cols().some(c => c.key === state.sort.key)) state.sort = { key: "recent", dir: -1 };
       if (E) render();
     }
   }
