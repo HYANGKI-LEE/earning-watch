@@ -1,7 +1,7 @@
 // data/ 의 JSON만 읽는다 (API 직접 호출 금지)
 const $ = s => document.querySelector(s);
 // view: earn = 일반 기업 / fin = 금융사 (같은 화면을 열 구성만 바꿔 씀)
-const state = { view: "earn", sec: "all", period: null, mode: "q", group: "issuer", inst: new Set(), q: "", sort: { key: "dt", dir: -1 }, open: null };
+const state = { view: "earn", sec: "all", period: null, mode: "c", group: "issuer", inst: new Set(), q: "", sort: { key: "dt", dir: -1 }, open: null };
 let U = null, E = null, F = {}, ROWS = []; // F: 상세 재무제표 요약(fs_index.json, 없어도 동작)
 let NEW_FROM = ""; // 이 날짜(YYYYMMDD) 이후 접수 공시에 N 표시 = 수집일 + 직전 영업일
 
