@@ -417,7 +417,7 @@ function bindIssuers() {
 
 // ───────── 그룹 실적 탭 (공정위 기업집단, 계열사 별도 합산) ─────────
 let S = null, GROWS = [];
-const gst = { period: null, mode: "q", fin: "nf", q: "", sort: { key: "rank", dir: 1 }, open: null };
+const gst = { period: null, mode: "c", fin: "nf", q: "", sort: { key: "rank", dir: 1 }, open: null };
 const gpick = (v, k) => v == null ? null : (gst.mode === "c" ? v["c" + k] : v[k]) ?? null;
 const inFin = fin => gst.fin === "all" || (gst.fin === "f" ? !!fin : !fin);
 const gname = cc => (U && U.companies[cc] && U.companies[cc].name) || cc;
