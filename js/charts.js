@@ -81,6 +81,11 @@
     const axisStyle = { showline: true, linecolor: AXIS, linewidth: REF.axis * k, ticks: "outside", ticklen: REF.tick * k,
       tickwidth: REF.axis * k, tickcolor: AXIS, ticklabelstandoff: REF.yStand * k, showgrid: false, zeroline: false, automargin: false };
     const UNIT = { "억원": "(억원)" };
+    // 연도 경계(1분기 앞)와 연도 라벨 위치(그 해 분기들 가운데) — cats 는 '2026Q3' 형식
+    const bounds = [-0.5, ...spec.cats.map((c, i) => (i && c.endsWith("Q1") ? i - 0.5 : null)).filter(x => x != null), n - 0.5];
+    const yrs = {};
+    spec.cats.forEach((c, i) => (yrs[c.slice(2, 4)] = yrs[c.slice(2, 4)] || []).push(i));
+    const years = Object.entries(yrs).map(([yy, is]) => [yy, (is[0] + is[is.length - 1]) / 2]);
     // 눈금 글자가 길면(예: 9,000,000) 여백을 넓혀 잘리지 않게 — 글자 폭 약 0.6em
     const tw = t => Math.max(...t.ticktext.map(x => x.length)) * REF.font * 0.6 + REF.tick + REF.yStand + 4;
     const t1 = ticksOf(ax, spec.unit), t2 = ax2 ? ticksOf(ax2, spec.unit2) : null;
@@ -95,21 +100,21 @@
       margin: { l: ml * k, r: mr * k, t: (REF.t + (traces.length > 1 ? 14 : 0)) * k, b: REF.b * k, pad: 0 },
       barmode: "group", bargap: 0.3, bargroupgap: 0.05, hovermode: "x unified",
       hoverlabel: { bgcolor: "#ffffff", bordercolor: "#a6a6a6", font: { family: FONT, size: 11, color: "#000000" } },
-      xaxis: { type: "category", range: [-0.5, n - 0.5], showticklabels: !atBottom ? false : true, tickfont: font,
-               showline: atBottom, linecolor: AXIS, linewidth: REF.axis * k, ticks: atBottom ? "outside" : "",
-               tickson: "boundaries", ticklen: REF.tick * k, tickwidth: REF.axis * k, tickcolor: AXIS,
-               ticklabelstandoff: REF.xStand * k, showgrid: false, zeroline: false, automargin: false, fixedrange: false },
+      // x축: 엑셀처럼 연도 경계에 눈금, 라벨은 'YY 를 그 연도 분기들 가운데에 (분기 이름은 마우스를 올리면)
+      xaxis: { type: "category", range: [-0.5, n - 0.5], showticklabels: false, ticks: "",
+               showline: atBottom, linecolor: AXIS, linewidth: REF.axis * k,
+               showgrid: false, zeroline: false, automargin: false, fixedrange: false },
       yaxis: { range: [ax.min, ax.max], autorange: false, ...axisStyle, ...t1 },
       ...(ax2 ? { yaxis2: { overlaying: "y", side: "right", range: [ax2.min, ax2.max], autorange: false, ...axisStyle, ...t2 } } : {}),
-      shapes: atBottom ? [] : [
-        { type: "line", xref: "paper", x0: 0, x1: 1, yref: "y", y0: 0, y1: 0, line: { color: AXIS, width: REF.axis * k }, layer: "above" },
-        ...spec.cats.slice(1).map((_, i) => ({ type: "line", xref: "x", x0: i + 0.5, x1: i + 0.5, yref: "y", ysizemode: "pixel",
-          yanchor: 0, y0: 0, y1: -REF.tick * k, line: { color: AXIS, width: REF.axis * k } })),
+      shapes: [
+        ...(atBottom ? [] : [{ type: "line", xref: "paper", x0: 0, x1: 1, yref: "y", y0: 0, y1: 0, line: { color: AXIS, width: REF.axis * k }, layer: "above" }]),
+        ...bounds.map(x => ({ type: "line", xref: "x", x0: x, x1: x, yref: "y", ysizemode: "pixel",
+          yanchor: cross, y0: 0, y1: -REF.tick * k, line: { color: AXIS, width: REF.axis * k } })),
       ],
       annotations: [
-        // 가로축이 0(가운데)에 있으면 분기 라벨은 그림 아래에
-        ...(atBottom ? [] : spec.cats.map(c => ({ xref: "x", x: c, yref: "paper", y: 0, yanchor: "top", yshift: -REF.xStand * k,
-          showarrow: false, text: c, font }))),
+        // 연도 라벨은 그림 아래 (가로축이 0 에서 교차해도)
+        ...years.map(([yy, x]) => ({ xref: "x", x, yref: "paper", y: 0, yanchor: "top", yshift: -REF.xStand * k,
+          showarrow: false, text: "'" + yy, font })),
         ...[[spec.unit, 0, "right"], ...(ax2 ? [[spec.unit2, 1, "left"]] : [])].filter(([u]) => UNIT[u]).map(([u, x, a]) => ({
           xref: "paper", x, xanchor: a, xshift: (a === "right" ? -1 : 1) * REF.yStand * k, yref: "paper", y: 1, yanchor: "bottom",
           yshift: REF.unitY * k, showarrow: false, text: UNIT[u], font })),

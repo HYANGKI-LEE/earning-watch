@@ -206,6 +206,7 @@ function render() {
     return (typeof x === "string" ? x.localeCompare(y, "ko") : x - y) * dir;
   });
 
+  if (state.open && E.companies[state.open]) loadHist(state.open); // 과거 분기 (처음 펼칠 때 한 번)
   const COLS = cols();
   $("#tbl thead").innerHTML = head(COLS, key, dir);
   stickHead("#tbl");
@@ -237,7 +238,10 @@ function render() {
   }
   $("#tbl tbody").innerHTML = html.join("");
   const op = state.open && rows.find(r => r.cc === state.open);
-  if (op && E.companies[op.cc]) drawCharts($("#tbl .dcharts"), chartSpecs(op));
+  if (op && E.companies[op.cc]) {
+    const w = $("#tbl .dtable"); if (w) w.scrollLeft = w.scrollWidth; // 최신 분기(오른쪽 끝)가 보이게
+    drawCharts($("#tbl .dcharts"), chartSpecs(op));
+  }
   // 새 공시 수: 이 필터 안 / 전체 — 다른 필터에 숨은 새 공시도 알 수 있게
   const nNew = rows.filter(r => r.isNew).length, nAll = ROWS.filter(r => r.isNew && (state.view === "fin") === !!r.sec).length;
   $("#status").textContent = `${state.period}${state.mode === "c" ? " 누적" : ""} · ${rows.length.toLocaleString("ko-KR")}개사` +
@@ -265,8 +269,8 @@ function preLine(r) {
 function detail(r) {
   const c = E.companies[r.cc];
   if (!c) return `<tr class="detail"><td colspan="${COLS.length}">${preLine(r)}</td></tr>`;
-  const ps = E.periods.filter(p => c.d[p]); // 과거 → 최신 (최신이 오른쪽)
-  const line = (lab, f) => `<tr><th class="l">${lab}</th>${ps.map(p => `<td>${f(c.d[p])}</td>`).join("")}</tr>`;
+  const M = hmap(r.cc), ps = Object.keys(M); // 최근 20개 분기, 과거 → 최신 (최신이 오른쪽)
+  const line = (lab, f) => `<tr><th class="l">${lab}</th>${ps.map(p => `<td>${f(M[p])}</td>`).join("")}</tr>`;
   const bal = Object.entries(INST).map(([k, n]) => `${n} ${fmt(r.bal[k])}`).join(" · ");
   const f = F[r.cc];
   const brw = f && f.items && !f.na
@@ -276,7 +280,7 @@ function detail(r) {
     : "";
   return `<tr class="detail"><td colspan="${COLS.length}">${indLine(c)}${preLine(r)}
     <div class="muted" style="margin-bottom:6px">${c.fs === "CFS" ? "연결" : "별도"} · 미상환 잔액(${r.balAsof || "–"}, 억원, 회사채는 공모): ${bal}</div>${brw}
-    <div class="dflex"><table><thead><tr><th class="l"></th>${ps.map(p => c.d[p].rs ? `<th title="이후 보고서에서 회사가 재작성한 숫자">${p}*</th>` : `<th>${p}</th>`).join("")}</tr></thead><tbody>
+    ${histNote(r.cc)}<div class="dflex"><div class="dtable"><table><thead><tr><th class="l"></th>${ps.map(p => M[p].rs ? `<th title="이후 보고서에서 회사가 재작성한 숫자">${p}*</th>` : `<th>${p}</th>`).join("")}</tr></thead><tbody>
       ${line(state.mode === "c" ? "매출(누적)" : "매출", v => fmt(pick(v, "rev")))}
       ${line(state.mode === "c" ? "영업이익(누적)" : "영업이익", v => fmt(pick(v, "op")))}
       ${line(state.mode === "c" ? "순이익(누적)" : "순이익", v => fmt(pick(v, "ni")))}
@@ -288,24 +292,59 @@ function detail(r) {
         const d = f && f.h ? f.h[p] : null; // 분기별 (상세 재무제표 기준)
         return `<td>${d == null ? "–" : d.toFixed(1) + "%"}</td>`;
       }).join("")}</tr>
-    </tbody></table><div class="dcharts"></div></div></td></tr>`;
+    </tbody></table></div><div class="dcharts"></div></div></td></tr>`;
 }
 
-// 상세 옆 차트 (표와 같은 6개 분기, 분기/누적 버튼을 따름)
+// ── 과거 실적(data/hist/<기업코드>.json, 장기 DB에서 매일 밤 갱신) ─────────────
+// 회사를 펼칠 때 그 회사 파일만 불러옴. 최근 6개 분기는 earnings.json 숫자가 우선.
+const NQ = 20;                       // 상세 표·차트 분기 수 (5년)
+const HK = ["rev", "op", "ni", "crev", "cop", "cni", "asset", "liab", "eq"];
+const H = {};                        // 기업코드 → 파일 내용 | "loading" | "none"
+function loadHist(cc) {
+  if (H[cc]) return;
+  H[cc] = "loading";
+  fetch(`data/hist/${cc}.json`).then(r => r.ok ? r.json() : null).catch(() => null).then(j => {
+    H[cc] = j || "none";
+    if (state.open === cc) render();
+  });
+}
+function hmap(cc) {
+  const c = E.companies[cc], h = H[cc], hv = h && typeof h === "object" ? h[c.fs] || {} : {};
+  let [y, q] = E.periods[E.periods.length - 1].split("Q").map(Number);
+  const ps = [];
+  for (let i = 0; i < NQ; i++) { ps.unshift(`${y}Q${q}`); if (--q === 0) { y--; q = 4; } }
+  // ROE 등 평균 계산용으로 창 바로 앞 분기들도 같이 (전분기말·전년말)
+  const all = [...Array.from({ length: 4 }, (_, i) => { let yy = +ps[0].slice(0, 4), qq = +ps[0].slice(5) - (i + 1); while (qq <= 0) { yy--; qq += 4; } return `${yy}Q${qq}`; }).reverse(), ...ps];
+  const M = {};
+  for (const p of all) {
+    const a = hv[p], v = {};
+    if (a) { HK.forEach((k, i) => { if (a[i] != null) v[k] = a[i] * 1e6; }); if (a[9]) v.rs = 1; }
+    if (c.d[p]) Object.assign(v, c.d[p]);
+    if (HK.some(k => v[k] != null)) M[p] = v;
+  }
+  // 앞쪽 빈 분기는 빼고, 창 앞 분기는 계산용으로만 (열에는 안 나옴)
+  const out = {}, first = ps.findIndex(p => M[p]);
+  if (first >= 0) ps.slice(first).forEach(p => out[p] = M[p] || {});
+  Object.defineProperty(out, "_all", { value: M }); // roe 계산용
+  return out;
+}
+const histNote = cc => H[cc] === "loading" ? `<div class="muted" style="margin-bottom:6px">과거 분기 불러오는 중…</div>` : "";
+
+// 상세 표 아래 차트 (표와 같은 최근 20개 분기, 분기/누적 버튼을 따름)
 function chartSpecs(r) {
-  const c = E.companies[r.cc], ps = E.periods.filter(p => c.d[p]);
-  const cats = ps.map(p => `${p.slice(2, 4)}.${p.slice(5)}Q`);
+  const M = hmap(r.cc), ps = Object.keys(M);
+  const cats = ps;
   const cm = state.mode === "c" ? "(누적)" : "";
   const eok = x => x == null || !isFinite(x) ? null : Math.round(x / EOK);
   const r1 = x => x == null || !isFinite(x) ? null : Math.round(x * 100) / 100;
-  const ser = f => ps.map(p => f(c.d[p], p));
+  const ser = f => ps.map(p => f(M[p], p));
   const fn = t => `${r.name}_${t}`;
   const opni = { title: `영업이익·순이익${cm}`, cats, unit: "억원", fname: fn("영업이익·순이익"),
     bars: [{ name: "영업이익", y: ser(v => eok(pick(v, "op"))) }, { name: "순이익", y: ser(v => eok(pick(v, "ni"))) }] };
   if (state.view === "fin") return [
     opni,
     { title: "ROE·ROA(연환산)", cats, unit: "%", unit2: "%", fname: fn("ROE·ROA"),
-      lines: [{ name: "ROE", y: ser((v, p) => r1(roe(c.d, p))) }], lines2: [{ name: "ROA(우)", y: ser((v, p) => r1(roe(c.d, p, "asset"))) }] },
+      lines: [{ name: "ROE", y: ser((v, p) => r1(roe(M._all, p))) }], lines2: [{ name: "ROA(우)", y: ser((v, p) => r1(roe(M._all, p, "asset"))) }] },
     { title: "자산총계·자본/자산", cats, unit: "억원", unit2: "%", fname: fn("자산·자본비율"),
       bars: [{ name: "자산총계", y: ser(v => eok(v.asset)) }],
       lines2: [{ name: "자본/자산(우)", y: ser(v => v.asset > 0 && v.eq != null ? r1(v.eq / v.asset * 100) : null) }] },
@@ -329,22 +368,22 @@ const indLine = c => c.ind || c.sec
 function finDetail(r) {
   const c = E.companies[r.cc];
   if (!c) return `<tr class="detail"><td colspan="${FCOLS.length}">${preLine(r)}</td></tr>`;
-  const ps = E.periods.filter(p => c.d[p]);
-  const line = (lab, f) => `<tr><th class="l">${lab}</th>${ps.map(p => `<td>${f(c.d[p], p)}</td>`).join("")}</tr>`;
+  const M = hmap(r.cc), ps = Object.keys(M);
+  const line = (lab, f) => `<tr><th class="l">${lab}</th>${ps.map(p => `<td>${f(M[p], p)}</td>`).join("")}</tr>`;
   const bal = Object.entries(INST).map(([k, n]) => `${n} ${fmt(r.bal[k])}`).join(" · ");
   const pc = x => x == null || !isFinite(x) ? "–" : x.toFixed(1) + "%";
   return `<tr class="detail"><td colspan="${FCOLS.length}">${indLine(c)}${preLine(r)}
     <div class="muted" style="margin-bottom:6px">${c.fs === "CFS" ? "연결" : "별도"} · 미상환 잔액(${r.balAsof || "–"}, 억원, 회사채는 공모): ${bal}</div>
-    <div class="dflex"><table><thead><tr><th class="l"></th>${ps.map(p => c.d[p].rs ? `<th title="이후 보고서에서 회사가 재작성한 숫자">${p}*</th>` : `<th>${p}</th>`).join("")}</tr></thead><tbody>
+    ${histNote(r.cc)}<div class="dflex"><div class="dtable"><table><thead><tr><th class="l"></th>${ps.map(p => M[p].rs ? `<th title="이후 보고서에서 회사가 재작성한 숫자">${p}*</th>` : `<th>${p}</th>`).join("")}</tr></thead><tbody>
       ${line(state.mode === "c" ? "영업이익(누적)" : "영업이익", v => fmt(pick(v, "op")))}
       ${line(state.mode === "c" ? "순이익(누적)" : "순이익", v => fmt(pick(v, "ni")))}
-      ${line("ROA(연환산)", (v, p) => { const x = roe(c.d, p, "asset"); return x == null || !isFinite(x) ? "–" : x.toFixed(2) + "%"; })}
-      ${line("ROE(연환산)", (v, p) => pc(roe(c.d, p)))}
+      ${line("ROA(연환산)", (v, p) => { const x = roe(M._all, p, "asset"); return x == null || !isFinite(x) ? "–" : x.toFixed(2) + "%"; })}
+      ${line("ROE(연환산)", (v, p) => pc(roe(M._all, p)))}
       ${line("자산총계", v => fmt(v.asset))}
       ${line("부채총계", v => fmt(v.liab))}
       ${line("자본총계", v => fmt(v.eq))}
       ${line("자본 / 자산", v => v.asset > 0 && v.eq != null ? pc(v.eq / v.asset * 100) : "–")}
-    </tbody></table><div class="dcharts"></div></div></td></tr>`;
+    </tbody></table></div><div class="dcharts"></div></div></td></tr>`;
 }
 
 function bind() {
